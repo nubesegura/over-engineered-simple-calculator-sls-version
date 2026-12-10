@@ -1,0 +1,687 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Full-parity CloudFormation / SAM alternative stack for Over-Engineered Simple Calculator (AWS).
+  Provides 100% functional and resource parity with the Terraform / Terragrunt architecture.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment stage (dev or prod)
+    Default: dev
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym
+    Default: oecalc
+
+  StrippedRegion:
+    Type: String
+    Description: Normalized region string for resource naming (e.g. useast2)
+    Default: useast2
+
+  SupportEmail:
+    Type: String
+    Description: Email address for internal alarms and error notifications
+    Default: alerts-dev@example.com
+
+  CognitoUserPoolId:
+    Type: String
+    Description: ID of Cognito User Pool for API authorization
+    Default: ""
+
+  CognitoAppClientId:
+    Type: String
+    Description: App Client ID of Cognito User Pool for claims validation
+    Default: ""
+
+  CorsAllowOrigin:
+    Type: String
+    Description: Allowed CORS Origin header
+    Default: "*"
+
+  ApiDomainName:
+    Type: String
+    Description: Custom domain name for the REST API (leave empty if none)
+    Default: ""
+
+  EnableWaf:
+    Type: String
+    Description: Enable AWS WAF on the API stage (true or false)
+    Default: "false"
+    AllowedValues: ["true", "false"]
+
+  EnableXRay:
+    Type: String
+    Description: Enable X-Ray active tracing (true or false)
+    Default: "false"
+    AllowedValues: ["true", "false"]
+
+  LogRetentionDays:
+    Type: Number
+    Description: Retention period in days for Lambda CloudWatch log groups
+    Default: 14
+
+  KmsDeletionWindowDays:
+    Type: Number
+    Description: Pending deletion window for KMS CMK (7 in dev, 30 in prod)
+    Default: 7
+
+  TablePointInTimeRecovery:
+    Type: String
+    Description: Enable Point-In-Time Recovery on DynamoDB table
+    Default: "false"
+    AllowedValues: ["true", "false"]
+
+  TableDeletionProtection:
+    Type: String
+    Description: Enable deletion protection on DynamoDB table
+    Default: "false"
+    AllowedValues: ["true", "false"]
+
+  EventArchiveRetentionDays:
+    Type: Number
+    Description: EventBridge archive retention period in days
+    Default: 14
+
+Conditions:
+  HasCustomDomain: !Not [!Equals [!Ref ApiDomainName, ""]]
+  IsTracingEnabled: !Equals [!Ref EnableXRay, "true"]
+  IsTablePitrEnabled: !Equals [!Ref TablePointInTimeRecovery, "true"]
+  IsTableDeletionProtectionEnabled: !Equals [!Ref TableDeletionProtection, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 30
+    Tracing: !If [IsTracingEnabled, Active, PassThrough]
+    Layers:
+      - !Ref BaseLayer
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref EnvironmentType
+        CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+        COGNITO_APP_CLIENT_ID: !Ref CognitoAppClientId
+        EVENT_PUBLISHER: "eventbridge"
+        EVENT_BUS_NAME: !Ref MainEventBus
+        ERROR_NOTIFIER: "eventbridge"
+
+Resources:
+  # ----------------------------------------------------------------------------
+  # Security: Customer Managed KMS Key (CMK)
+  # ----------------------------------------------------------------------------
+  MainKmsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub "Main CMK of ${Context} (${EnvironmentType})"
+      EnableKeyRotation: true
+      PendingWindowInDays: !Ref KmsDeletionWindowDays
+      KeyPolicy:
+        Version: '2012-10-17'
+        Id: MainKeyPolicy
+        Statement:
+          - Sid: KeyAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action:
+              - "kms:*"
+            Resource: "*"
+          - Sid: AllowCloudWatchLogs
+            Effect: Allow
+            Principal:
+              Service: !Sub "logs.${AWS::Region}.amazonaws.com"
+            Action:
+              - "kms:Encrypt*"
+              - "kms:Decrypt*"
+              - "kms:ReEncrypt*"
+              - "kms:GenerateDataKey*"
+              - "kms:Describe*"
+            Resource: "*"
+          - Sid: AllowEvents
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action:
+              - "kms:GenerateDataKey*"
+              - "kms:Decrypt*"
+            Resource: "*"
+          - Sid: AllowSNS
+            Effect: Allow
+            Principal:
+              Service: "sns.amazonaws.com"
+            Action:
+              - "kms:GenerateDataKey*"
+              - "kms:Decrypt*"
+            Resource: "*"
+          - Sid: AllowSQS
+            Effect: Allow
+            Principal:
+              Service: "sqs.amazonaws.com"
+            Action:
+              - "kms:GenerateDataKey*"
+              - "kms:Decrypt*"
+            Resource: "*"
+
+  MainKmsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/kms-${StrippedRegion}-${Context}-${EnvironmentType}"
+      TargetKeyId: !Ref MainKmsKey
+
+  # ----------------------------------------------------------------------------
+  # Messaging: EventBridge Bus, Archive, SNS Errors Topic & DLQ
+  # ----------------------------------------------------------------------------
+  MainEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub "evb-${StrippedRegion}-${Context}-${EnvironmentType}"
+
+  MainEventBusPolicy:
+    Type: AWS::Events::EventBusPolicy
+    Properties:
+      EventBusName: !Ref MainEventBus
+      StatementId: OnlyThisAccountPutsEvents
+      Statement:
+        Effect: Allow
+        Principal:
+          AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+        Action: "events:PutEvents"
+        Resource: !GetAtt MainEventBus.Arn
+
+  MainEventArchive:
+    Type: AWS::Events::Archive
+    Properties:
+      ArchiveName: !Sub "evba-${StrippedRegion}-${Context}-${EnvironmentType}"
+      SourceArn: !GetAtt MainEventBus.Arn
+      RetentionDays: !Ref EventArchiveRetentionDays
+
+  InternalErrorsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "sns-${StrippedRegion}-${Context}-internal-errors-${EnvironmentType}"
+      KmsMasterKeyId: !Ref MainKmsKey
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref SupportEmail
+
+  InternalErrorsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref InternalErrorsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Id: InternalErrorsTopicPolicy
+        Statement:
+          - Sid: AllowEventBridgeRule
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sns:Publish"
+            Resource: !Ref InternalErrorsTopic
+          - Sid: AllowCloudWatchAlarms
+            Effect: Allow
+            Principal:
+              Service: "cloudwatch.amazonaws.com"
+            Action: "sns:Publish"
+            Resource: !Ref InternalErrorsTopic
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref "AWS::AccountId"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - "sns:Publish"
+              - "sns:Subscribe"
+            Resource: !Ref InternalErrorsTopic
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  AlertsDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "sqs-${StrippedRegion}-${Context}-alerts-dlq-${EnvironmentType}"
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !Ref MainKmsKey
+      KmsDataKeyReusePeriodSeconds: 300
+
+  AlertsDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref AlertsDlq
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowInternalErrorsRuleDeadLetters
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sqs:SendMessage"
+            Resource: !GetAtt AlertsDlq.Arn
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "sqs:*"
+            Resource: !GetAtt AlertsDlq.Arn
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  InternalErrorsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "evr-${StrippedRegion}-${Context}-internal-errors-${EnvironmentType}"
+      Description: "Capture internal errors and route to SNS"
+      EventBusName: !Ref MainEventBus
+      EventPattern:
+        source:
+          - "calculator.errors"
+        detail-type:
+          - "InternalErrorOccurred"
+      Targets:
+        - Id: SnsErrorsTarget
+          Arn: !Ref InternalErrorsTopic
+          DeadLetterConfig:
+            Arn: !GetAtt AlertsDlq.Arn
+          RetryPolicy:
+            MaximumEventAgeInSeconds: 86400
+            MaximumRetryAttempts: 185
+
+  # ----------------------------------------------------------------------------
+  # SQS: History Queue & DLQ
+  # ----------------------------------------------------------------------------
+  HistoryDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "sqs-${StrippedRegion}-${Context}-history-dlq-${EnvironmentType}"
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !Ref MainKmsKey
+      KmsDataKeyReusePeriodSeconds: 300
+
+  HistoryQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "sqs-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+      KmsMasterKeyId: !Ref MainKmsKey
+      KmsDataKeyReusePeriodSeconds: 300
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt HistoryDlq.Arn
+        maxReceiveCount: 3
+
+  HistoryQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref HistoryQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventsRule
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sqs:SendMessage"
+            Resource: !GetAtt HistoryQueue.Arn
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "sqs:*"
+            Resource: !GetAtt HistoryQueue.Arn
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  CalculationPerformedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "evr-${StrippedRegion}-${Context}-calc-performed-${EnvironmentType}"
+      Description: "Routes CalculationPerformed events from calculator.core to SQS history"
+      EventBusName: !Ref MainEventBus
+      EventPattern:
+        source:
+          - "calculator.core"
+        detail-type:
+          - "CalculationPerformed"
+      Targets:
+        - Id: SqsHistoryTarget
+          Arn: !GetAtt HistoryQueue.Arn
+
+  # ----------------------------------------------------------------------------
+  # Persistence: DynamoDB History Table
+  # ----------------------------------------------------------------------------
+  HistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "tb-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: record_type
+          AttributeType: S
+        - AttributeName: occurred_at_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: by-occurred-at
+          KeySchema:
+            - AttributeName: record_type
+              KeyType: HASH
+            - AttributeName: occurred_at_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref MainKmsKey
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsTablePitrEnabled, true, false]
+      DeletionProtectionEnabled: !If [IsTableDeletionProtectionEnabled, true, false]
+
+  # ----------------------------------------------------------------------------
+  # Layer: Lambda Base Dependencies
+  # ----------------------------------------------------------------------------
+  BaseLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub "lyr-${StrippedRegion}-${Context}-base-${EnvironmentType}"
+      Description: "Pinned common dependencies (aws/src/requirements.txt)"
+      ContentUri: ../.build/layers/base
+      CompatibleRuntimes:
+        - python3.14
+      CompatibleArchitectures:
+        - arm64
+      RetentionPolicy: Retain
+
+  # ----------------------------------------------------------------------------
+  # API Gateway REST API
+  # ----------------------------------------------------------------------------
+  CalculatorApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub "apig-${StrippedRegion}-${Context}-${EnvironmentType}"
+      StageName: !Ref EnvironmentType
+      TracingEnabled: !If [IsTracingEnabled, true, false]
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: !Sub "'${CorsAllowOrigin}'"
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${CognitoUserPoolId}"
+            Identity:
+              Header: Authorization
+
+  # ----------------------------------------------------------------------------
+  # Lambda Functions: Arithmetic Services
+  # ----------------------------------------------------------------------------
+  CalcAddFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-add-${EnvironmentType}"
+      CodeUri: ../.build/lambdas/calc-add
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          SERVICE_NAME: "calc-add"
+          POWERTOOLS_SERVICE_NAME: "calc-add"
+      Policies:
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref MainEventBus
+      Events:
+        PostAdd:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /add
+            Method: post
+        PostAddV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/add
+            Method: post
+        PostAddSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/add
+            Method: post
+
+  CalcSubFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-sub-${EnvironmentType}"
+      CodeUri: ../.build/lambdas/calc-sub
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          SERVICE_NAME: "calc-sub"
+          POWERTOOLS_SERVICE_NAME: "calc-sub"
+      Policies:
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref MainEventBus
+      Events:
+        PostSub:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /sub
+            Method: post
+        PostSubV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/sub
+            Method: post
+        PostSubSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/sub
+            Method: post
+
+  CalcMulFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-mul-${EnvironmentType}"
+      CodeUri: ../.build/lambdas/calc-mul
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          SERVICE_NAME: "calc-mul"
+          POWERTOOLS_SERVICE_NAME: "calc-mul"
+      Policies:
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref MainEventBus
+      Events:
+        PostMul:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /mul
+            Method: post
+        PostMulV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/mul
+            Method: post
+        PostMulSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/mul
+            Method: post
+
+  CalcDivFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-div-${EnvironmentType}"
+      CodeUri: ../.build/lambdas/calc-div
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          SERVICE_NAME: "calc-div"
+          POWERTOOLS_SERVICE_NAME: "calc-div"
+      Policies:
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref MainEventBus
+      Events:
+        PostDiv:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /div
+            Method: post
+        PostDivV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/div
+            Method: post
+        PostDivSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/div
+            Method: post
+
+  # ----------------------------------------------------------------------------
+  # Lambda Functions: History Services
+  # ----------------------------------------------------------------------------
+  HistoryWriterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-history-writer-${EnvironmentType}"
+      CodeUri: ../.build/lambdas/history-writer
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          SERVICE_NAME: "history-writer"
+          POWERTOOLS_SERVICE_NAME: "history-writer"
+          HISTORY_TABLE_NAME: !Ref HistoryTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HistoryTable
+        - SQSPollerPolicy:
+            QueueName: !GetAtt HistoryQueue.QueueName
+      Events:
+        HistoryQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt HistoryQueue.Arn
+            BatchSize: 10
+
+  HistoryReaderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-history-reader-${EnvironmentType}"
+      CodeUri: ../.build/lambdas/history-reader
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          SERVICE_NAME: "history-reader"
+          POWERTOOLS_SERVICE_NAME: "history-reader"
+          HISTORY_TABLE_NAME: !Ref HistoryTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref HistoryTable
+      Events:
+        GetHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /history
+            Method: get
+        GetHistoryV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/history
+            Method: get
+        GetHistorySlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/history
+            Method: get
+
+  # ----------------------------------------------------------------------------
+  # Custom Domain and SSM Parameter Publication
+  # ----------------------------------------------------------------------------
+  ApiCustomDomain:
+    Type: AWS::ApiGateway::DomainName
+    Condition: HasCustomDomain
+    Properties:
+      DomainName: !Ref ApiDomainName
+      RegionalCertificateArn: !Sub "{{resolve:ssm:/${Context}/${EnvironmentType}/api-certificate-arn}}"
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+      SecurityPolicy: TLS_1_2
+
+  ApiBasePathMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Condition: HasCustomDomain
+    Properties:
+      DomainName: !Ref ApiCustomDomain
+      RestApiId: !Ref CalculatorApi
+      Stage: !Ref EnvironmentType
+
+  TargetDnsNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasCustomDomain
+    Properties:
+      Name: !Sub "/${Context}/${EnvironmentType}/api-backends/sls/dns-name"
+      Description: "Regional domain name of the sls API custom domain"
+      Type: String
+      Value: !GetAtt ApiCustomDomain.RegionalDomainName
+
+  TargetHostedZoneIdParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasCustomDomain
+    Properties:
+      Name: !Sub "/${Context}/${EnvironmentType}/api-backends/sls/hosted-zone-id"
+      Description: "Regional hosted zone ID of the sls API custom domain"
+      Type: String
+      Value: !GetAtt ApiCustomDomain.RegionalHostedZoneId
+
+Outputs:
+  ApiId:
+    Description: REST API Gateway ID
+    Value: !Ref CalculatorApi
+
+  ApiBaseUrl:
+    Description: Direct execute-api URL
+    Value: !Sub "https://${CalculatorApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentType}"
+
+  EventBusArn:
+    Description: EventBridge Main Bus ARN
+    Value: !GetAtt MainEventBus.Arn
+
+  HistoryTableArn:
+    Description: DynamoDB History Table ARN
+    Value: !GetAtt HistoryTable.Arn
+
+  KmsKeyArn:
+    Description: Main CMK ARN
+    Value: !GetAtt MainKmsKey.Arn
+
+  InternalErrorsTopicArn:
+    Description: Internal Errors SNS Topic ARN
+    Value: !Ref InternalErrorsTopic

@@ -1,0 +1,6 @@
+# Configuration of the repository scripts (diagram builders and their tests). Ruff: ruff.toml.
+# The scripts are not type-checked.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

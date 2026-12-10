@@ -1,0 +1,29 @@
+version = 0.1
+
+[default]
+[default.global.parameters]
+stack_name = "oecalc-sls-backend"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+confirm_changeset = false
+resolve_s3 = true
+
+[dev]
+[dev.deploy.parameters]
+stack_name = "oecalc-sls-backend-dev"
+region = "us-east-2"
+parameter_overrides = "EnvironmentType=\"dev\" Context=\"oecalc\" StrippedRegion=\"useast2\" CorsAllowOrigin=\"*\" ApiDomainName=\"api.over-engineered-simple-calculator.dev.nube-segura.com\" EnableWaf=\"false\" EnableXRay=\"false\" LogRetentionDays=14 KmsDeletionWindowDays=7 TablePointInTimeRecovery=\"false\" TableDeletionProtection=\"false\" EventArchiveRetentionDays=14"
+
+[prod]
+[prod.deploy.parameters]
+stack_name = "oecalc-sls-backend-prod"
+region = "us-east-2"
+parameter_overrides = "EnvironmentType=\"prod\" Context=\"oecalc\" StrippedRegion=\"useast2\" CorsAllowOrigin=\"https://over-engineered-simple-calculator.nube-segura.com\" ApiDomainName=\"api.over-engineered-simple-calculator.nube-segura.com\" EnableWaf=\"true\" EnableXRay=\"true\" LogRetentionDays=90 KmsDeletionWindowDays=30 TablePointInTimeRecovery=\"true\" TableDeletionProtection=\"true\" EventArchiveRetentionDays=30"

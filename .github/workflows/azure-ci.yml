@@ -1,0 +1,95 @@
+name: Azure CI
+
+# Isolated CI quality gate for Azure assets (Python application, Azure Terragrunt).
+# Pull requests reach it through ci.yml; it also runs on pushes to develop and main.
+on:
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - 'azure/**'
+      - '.github/workflows/azure-*'
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Every run gets its own group from the run id: it never waits for, never replaces and is never
+# cancelled by another run, so no pending push or deploy run is dropped. On pull requests ci.yml
+# calls this workflow, and a newer push to the pull request cancels that whole run.
+concurrency:
+  group: azure-ci-run-${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.14"
+  TERRAFORM_VERSION: "1.16.2"
+  TERRAGRUNT_VERSION: "1.1.5"
+
+jobs:
+  python:
+    name: Azure Python (lint, types, layers, tests)
+    if: vars.RUN_CI_ON_GITHUB != 'false'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: azure/src/calculator_core
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            azure/src/requirements.txt
+            azure/src/calculator_core/pyproject.toml
+
+      - name: Install Dependencies
+        run: pip install -r ../requirements.txt -e ".[dev]"
+
+      - name: Ruff (lint and format)
+        run: |
+          ruff check ..
+          ruff format --check ..
+
+      - name: Mypy (strict)
+        run: |
+          mypy src
+          for handler in ../services/*/handler.py; do mypy "$handler"; done
+
+      - name: Import Linter (hexagonal layers)
+        run: lint-imports
+
+      - name: Pytest (coverage >= 85%)
+        run: pytest
+
+  iac:
+    name: Azure IaC (Terragrunt & CAF standards)
+    if: vars.RUN_CI_ON_GITHUB != 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup IaC Tooling
+        uses: ./.github/actions/setup-iac
+        with:
+          terraform-version: ${{ env.TERRAFORM_VERSION }}
+          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
+
+      - name: Terragrunt HCL Format
+        working-directory: azure/terraform/environments
+        run: terragrunt hcl fmt --check
+
+      - name: Validate Azure Blob remote state
+        working-directory: azure/terraform/environments
+        run: |
+          if ! grep -qE '^\s*backend\s*=\s*"azurerm"' root.hcl; then
+            echo "::error file=azure/terraform/environments/root.hcl::The azurerm remote_state backend is missing or commented out"
+            exit 1
+          fi
+          echo "Azure azurerm remote state configured"

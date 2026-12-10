@@ -1,0 +1,50 @@
+[
+  {
+    "ParameterKey": "EnvironmentType",
+    "ParameterValue": "prod"
+  },
+  {
+    "ParameterKey": "Context",
+    "ParameterValue": "oecalc"
+  },
+  {
+    "ParameterKey": "StrippedRegion",
+    "ParameterValue": "useast2"
+  },
+  {
+    "ParameterKey": "CorsAllowOrigin",
+    "ParameterValue": "https://over-engineered-simple-calculator.nube-segura.com"
+  },
+  {
+    "ParameterKey": "ApiDomainName",
+    "ParameterValue": "api.over-engineered-simple-calculator.nube-segura.com"
+  },
+  {
+    "ParameterKey": "EnableWaf",
+    "ParameterValue": "true"
+  },
+  {
+    "ParameterKey": "EnableXRay",
+    "ParameterValue": "true"
+  },
+  {
+    "ParameterKey": "LogRetentionDays",
+    "ParameterValue": "90"
+  },
+  {
+    "ParameterKey": "KmsDeletionWindowDays",
+    "ParameterValue": "30"
+  },
+  {
+    "ParameterKey": "TablePointInTimeRecovery",
+    "ParameterValue": "true"
+  },
+  {
+    "ParameterKey": "TableDeletionProtection",
+    "ParameterValue": "true"
+  },
+  {
+    "ParameterKey": "EventArchiveRetentionDays",
+    "ParameterValue": "30"
+  }
+]

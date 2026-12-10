@@ -1,0 +1,59 @@
+# DEV environment configuration. Every difference between environments lives in
+# env.hcl; the units and common are identical for dev and prod. Each environment is
+# deployed to its own AWS account: the GitHub environment of the branch decides which
+# role (and therefore which account) the deployment assumes.
+locals {
+  env        = "dev"
+  aws_region = "us-east-2"
+
+  # Local (untracked) secrets.yml next to this file, used only when running Terragrunt
+  # by hand; the deploy workflow passes the values as environment variables.
+  local_secrets = try(yamldecode(file("${dirname(find_in_parent_folders("env.hcl"))}/secrets.yml")), {})
+
+  # --- Security ---
+  # KMS pending-deletion window (KMS.3: 30 days in prod).
+  kms_deletion_window_days = 7
+
+  # --- DynamoDB (history table, on-demand capacity) ---
+  # No continuous backups: dev is ephemeral.
+  table_point_in_time_recovery = false
+  table_deletion_protection    = false
+  table_backup_enabled         = false
+  table_backup_retention_days  = 35
+  table_contributor_insights   = false
+
+  # --- Messaging ---
+  event_archive_retention_days = 14
+
+  # --- Observability ---
+  # X-Ray off in dev (no tracing cost).
+  enable_xray        = false
+  log_retention_days = 14
+
+  # --- API Gateway ---
+  cors_allow_origin          = "*"
+  api_throttling_rate_limit  = 20
+  api_throttling_burst_limit = 40
+  # The API Gateway CloudWatch role is one setting per account and region; every
+  # environment has its own account, so each one manages it.
+  apigw_manage_account_cloudwatch_role = true
+
+  # Cognito user pool (created by another repository) whose ID tokens the API accepts.
+  # GitHub environment variables COGNITO_USER_POOL_ID and COGNITO_APP_CLIENT_ID.
+  cognito_user_pool_id  = get_env("COGNITO_USER_POOL_ID", try(local.local_secrets.COGNITO_USER_POOL_ID, ""))
+  cognito_app_client_id = get_env("COGNITO_APP_CLIENT_ID", try(local.local_secrets.COGNITO_APP_CLIENT_ID, ""))
+
+  # Custom domain: the API is only reachable through it in dev too.
+  # The hosted zone (dev.nube-segura.com, GitHub environment variable ROUTE53_ZONE_ID)
+  # must live in this environment's account and be delegated from the parent zone.
+  api_domain_name = "api.over-engineered-simple-calculator.dev.nube-segura.com"
+  route53_zone_id = get_env("ROUTE53_ZONE_ID", try(local.local_secrets.ROUTE53_ZONE_ID, ""))
+
+  # WAF on the API stage.
+  enable_waf              = false
+  waf_rate_limit_per_5min = 1000
+
+  # --- Alerts ---
+  # GitHub environment secret SUPPORT_EMAIL.
+  alert_email = get_env("SUPPORT_EMAIL", try(local.local_secrets.SUPPORT_EMAIL, "alerts-dev@example.com"))
+}

@@ -1,0 +1,26 @@
+# Runtime dependencies SHARED by every Lambda.
+# They are packaged into the "base" layer (scripts/build_layer.py) for Linux arm64 / Python 3.14.
+#
+# Project rule: PINNED versions (==), transitives included, so every deployment is
+# reproducible. To update: change the top-level versions, re-resolve the tree with
+#   pip install -r requirements.txt --dry-run --ignore-installed --report rep.json \
+#     --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 \
+#     --implementation cp --python-version 3.14 --only-binary=:all: --target x
+# and pin the result here.
+
+# --- Top level ---
+aws-lambda-powertools[tracer]==3.35.0
+# boto3 ships with the Lambda runtime, but in a version AWS changes without notice:
+# it is pinned so the code always runs with the same version it was tested with.
+boto3==1.43.106
+
+# --- Transitive (pinned) ---
+aws-xray-sdk==2.15.0
+botocore==1.43.106
+jmespath==1.1.0
+python-dateutil==2.9.0.post0
+s3transfer==0.19.2
+six==1.17.0
+typing_extensions==4.16.0
+urllib3==2.8.0
+wrapt==2.5.0

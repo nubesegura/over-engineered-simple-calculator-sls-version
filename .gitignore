@@ -1,0 +1,71 @@
+# Terragrunt cache (generated, never committed)
+**/.terragrunt-cache/
+
+# Local variable files (may hold sensitive values for local runs)
+**/local.tfvars
+
+# Files Terragrunt generates on every init
+**/backend.tf
+
+# Terraform plans (binary, never committed)
+**/*.tfplan
+**/tfplan
+
+# Local secrets
+**/secrets.yml
+
+# Python (virtual environments, caches and coverage)
+**/.venv/
+**/__pycache__/
+**/.coverage
+**/*.egg-info/
+
+# Build artifacts of the Lambdas and layers (aws/scripts/package_lambda.py, build_layer.py)
+.build/
+**/.build/
+
+# Copies of calculator_core inside a service folder (the build copies it into .build/)
+aws/src/services/*/calculator_core/
+azure/src/services/*/calculator_core/
+
+# --- Caches, local test output and operating system ---
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Serverless / AWS SAM
+.serverless/
+.serverless_plugins/
+.aws-sam/
+
+# Python (testing, tools and environments)
+.pytest_cache/
+htmlcov/
+.tox/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.env
+
+# Editors and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/
+CLAUDE.md
+
+# Local working folders (not versioned)
+specs/
+ai-related-docs/

@@ -1,0 +1,2 @@
+# No exceptions: every advisory found by pip-audit blocks the scan.
+[]
