@@ -331,9 +331,9 @@ class TestAwsCi:
     @pytest.mark.parametrize(
         ("lock", "pins"),
         [
-            ("sam", ["aws-sam-cli==1.158.0"]),
-            ("cfn", ["cfn-lint==1.48.1", "aws-sam-cli==1.158.0"]),
-            ("checkov", ["checkov==3.3.17"]),
+            ("sam", ["aws-sam-cli==1.167.0"]),
+            ("cfn", ["cfn-lint==1.53.3", "aws-sam-cli==1.167.0"]),
+            ("checkov", ["checkov==3.4.14"]),
         ],
     )
     def test_tool_pins_and_locks(self, lock: str, pins: list[str]) -> None:

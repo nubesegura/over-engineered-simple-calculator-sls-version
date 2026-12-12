@@ -1,26 +1,6 @@
 # Accepted deviation CI-TOOL-TRANSITIVE-CVES (review by 2027-03-31). Each package below is only in a hash-locked CI tool venv
 # (aws/scripts/locks), never in the deployed Lambda packages or in the runtime lock. Remove an entry when its tool pin is bumped.
 
-- id: PYSEC-2026-3554
-  package: cryptography
-  expires: 2027-03-11
-  reason: >-
-    Deviation CI-TOOL-TRANSITIVE-CVES: aws-sam-cli 1.158.0 requires pyopenssl<26.1, which caps cryptography below 47 (fixes need 48.0.1 to 50.0.0); present in the cfn and sam CI tool venvs; not in the deployed Lambda or the runtime lock.
-- id: PYSEC-2026-3552
-  package: cryptography
-  expires: 2027-03-11
-  reason: >-
-    Deviation CI-TOOL-TRANSITIVE-CVES: aws-sam-cli 1.158.0 requires pyopenssl<26.1, which caps cryptography below 47 (fixes need 48.0.1 to 50.0.0); present in the cfn and sam CI tool venvs; not in the deployed Lambda or the runtime lock.
-- id: PYSEC-2026-3553
-  package: cryptography
-  expires: 2027-03-11
-  reason: >-
-    Deviation CI-TOOL-TRANSITIVE-CVES: aws-sam-cli 1.158.0 requires pyopenssl<26.1, which caps cryptography below 47 (fixes need 48.0.1 to 50.0.0); present in the cfn and sam CI tool venvs; not in the deployed Lambda or the runtime lock.
-- id: GHSA-537c-gmf6-5ccf
-  package: cryptography
-  expires: 2027-03-11
-  reason: >-
-    Deviation CI-TOOL-TRANSITIVE-CVES: aws-sam-cli 1.158.0 requires pyopenssl<26.1, which caps cryptography below 47 (fixes need 48.0.1 to 50.0.0); present in the cfn and sam CI tool venvs; not in the deployed Lambda or the runtime lock.
 - id: PYSEC-2026-3807
   package: asteval
   expires: 2027-03-11

@@ -144,7 +144,8 @@ jobs:
         run: |
           # Separate venvs: checkov and aws-sam-cli pin different boto3 versions. Every install is
           # hash-locked (aws/scripts/locks); the top-level pins live in the matching .in files.
-          # cfn-lint stays at 1.48.1 (aws/scripts/locks/cfn.in): the newer 1.63.0 rejects
+          # cfn-lint is 1.53.3 (aws/scripts/locks/cfn.in), the version aws-sam-cli 1.167.0 allows: newer
+          # aws-sam-cli releases need a newer cfn-lint, and 1.63.0 still rejects
           # Globals.Function.AutoPublishAliasAllProperties (E3724). Re-test the templates on every bump.
           python -m venv "$RUNNER_TEMP/cfn-venv"
           "$RUNNER_TEMP/cfn-venv/bin/python" -m pip install --disable-pip-version-check \

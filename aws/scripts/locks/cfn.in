@@ -1,2 +1,2 @@
-cfn-lint==1.48.1
-aws-sam-cli==1.158.0
+cfn-lint==1.53.3
+aws-sam-cli==1.167.0
