@@ -70,11 +70,11 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 const DATA = {
  "title": "Serverless version: GitHub Actions pipelines",
  "subtitle": "Nine workflows: CI, AWS CI, Azure CI, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV, the Custom rules scan and the Security scan",
- "asOf": "2026-12-11",
- "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/ and scripts/; .github/security-scan/; the rules tool of nubesegura-checkov-custom-rules at v1.2.1",
+ "asOf": "2026-12-12",
+ "source": ".github/workflows/*.yml, .github/actions/setup-iac and front-checks, aws/scripts/ and scripts/; .github/security-scan/; the rules tool of nubesegura-checkov-custom-rules at v1.2.1",
  "files": {
   "ci.yml": {
-   "role": "Repository governance (sensitive files, ignored files, segregated docs, Dependabot paths), the diagram checks and the entry point of both cloud quality gates. A newer pull request run cancels the older one. It never reaches a cloud.",
+   "role": "Repository governance (sensitive files, ignored files, segregated docs, Dependabot paths, account ids), workflow lint, the diagram checks and the entry point of both cloud quality gates. A newer pull request run cancels the older one. It never reaches a cloud.",
    "triggers": [
     "pull request to develop or main",
     "called by deploy-dev.yml and deploy-prod.yml"
@@ -85,10 +85,9 @@ const DATA = {
    ]
   },
   "aws-ci.yml": {
-   "role": "Quality gate of the AWS tree: Python code, Terraform and Terragrunt format and conventions, SAM template. Pull requests reach it through ci.yml, so it runs once.",
+   "role": "Quality gate of the AWS tree: Python code, Terraform and Terragrunt checks, CloudFormation templates and the deploy scripts. It has no trigger of its own: pull requests and deployments reach it through ci.yml.",
    "triggers": [
-    "push to develop or main touching aws/**, .github/workflows/aws-* or deploy*.yml",
-    "called by ci.yml (no paths filter then)"
+    "called by ci.yml (pull request, or a deployment through deploy-dev.yml / deploy-prod.yml)"
    ],
    "calls": []
   },
@@ -101,10 +100,10 @@ const DATA = {
    "calls": []
   },
   "deploy-dev.yml": {
-   "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev; both jobs run only on a manual run or when DEPLOY_ON_PUSH is 'true'.",
+   "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev; both jobs run only on a manual run, or on a push when RUN_CI_ON_GITHUB is not 'false' and DEPLOY_ON_PUSH is 'true'.",
    "triggers": [
     "push to develop (both jobs skipped unless DEPLOY_ON_PUSH = 'true')",
-    "manual: always deploys (the deploy guard accepts develop only)"
+    "manual (input mode: deploy or review-only); the branch check accepts develop only"
    ],
    "calls": [
     "ci.yml",
@@ -112,10 +111,10 @@ const DATA = {
    ]
   },
   "deploy-prod.yml": {
-   "role": "Entry point of prod: runs CI, then the reusable deployment with environment prod; both jobs run only on a manual run or when DEPLOY_ON_PUSH is 'true'.",
+   "role": "Entry point of prod: runs CI, then the reusable deployment with environment prod; both jobs run only on a manual run, or on a push when RUN_CI_ON_GITHUB is not 'false' and DEPLOY_ON_PUSH is 'true'.",
    "triggers": [
     "push to main (both jobs skipped unless DEPLOY_ON_PUSH = 'true')",
-    "manual: always deploys (the deploy guard accepts main only)"
+    "manual (no inputs); the branch check accepts main only"
    ],
    "calls": [
     "ci.yml",
@@ -123,14 +122,14 @@ const DATA = {
    ]
   },
   "deploy.yml": {
-   "role": "The reusable deployment (one job): guards, OIDC login, then Terragrunt or SAM depending on IAC_TOOL, then a smoke test.",
+   "role": "The reusable deployment (one job): guards, offline build, front checks with the OIDC login, one reviewed change set of the root stack and its nested stacks (aws/scripts/cfn_deploy.py), then the smoke test and, in dev, the nested stack policy rehearsal.",
    "triggers": [
     "called by deploy-dev.yml (dev) and deploy-prod.yml (prod) when their job condition is true"
    ],
    "calls": []
   },
   "destroy-dev.yml": {
-   "role": "Manual teardown of the Terragrunt units of dev: plan by default, typed confirmation to destroy. prod has no destroy workflow.",
+   "role": "Manual teardown of the CloudFormation root stack of dev and its nested stacks: plan by default, typed confirmation to destroy. prod has no destroy workflow.",
    "triggers": [
     "manual (inputs mode, confirm), from develop only"
    ],
@@ -161,7 +160,7 @@ const DATA = {
    "job": "governance",
    "name": "Governance and DLP",
    "meta": "ubuntu-latest",
-   "summary": "Four repository rules checked with git and the file system. No cloud access.",
+   "summary": "Five repository rules checked with git, grep and the file system. No cloud access.",
    "tasks": [
     {
      "t": "Check out the code",
@@ -170,7 +169,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      35
+      38
      ]
     },
     {
@@ -180,7 +179,7 @@ const DATA = {
       "Verify No Sensitive Files Staged"
      ],
      "lines": [
-      38
+      41
      ]
     },
     {
@@ -190,7 +189,7 @@ const DATA = {
       "Verify No Ignored Files Are Tracked"
      ],
      "lines": [
-      47
+      50
      ]
     },
     {
@@ -200,7 +199,7 @@ const DATA = {
       "Verify Architecture Segregation"
      ],
      "lines": [
-      58
+      61
      ]
     },
     {
@@ -210,7 +209,46 @@ const DATA = {
       "Verify Dependabot Directories Exist"
      ],
      "lines": [
-      66
+      69
+     ]
+    },
+    {
+     "t": "Reject account ids and ARNs",
+     "do": "scripts/ci/no_identifiers.sh: a 12-digit account id or an ARN with an account in aws/cloudformation, .github/workflows or docs fails the job; only the known fake ids pass.",
+     "steps": [
+      "No identifiers"
+     ],
+     "lines": [
+      105
+     ]
+    }
+   ]
+  },
+  "lint": {
+   "file": "ci.yml",
+   "job": "actionlint",
+   "name": "Workflow lint",
+   "meta": "ubuntu-latest, actionlint 1.7.12",
+   "summary": "Lints every workflow file with actionlint, which runs shellcheck on each run block. No cloud access.",
+   "tasks": [
+    {
+     "t": "Check out the code",
+     "do": "Gets the repository.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      113
+     ]
+    },
+    {
+     "t": "Run actionlint, shellcheck",
+     "do": "scripts/ci/install_actionlint.sh downloads the pinned release and checks its SHA-256, then actionlint lints .github/workflows.",
+     "steps": [
+      "actionlint"
+     ],
+     "lines": [
+      118
      ]
     }
    ]
@@ -230,8 +268,8 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      105,
-      108
+      129,
+      132
      ]
     },
     {
@@ -241,7 +279,7 @@ const DATA = {
       "Install Dependencies"
      ],
      "lines": [
-      115
+      139
      ]
     },
     {
@@ -251,7 +289,7 @@ const DATA = {
       "Ruff (lint and format)"
      ],
      "lines": [
-      118
+      142
      ]
     },
     {
@@ -261,7 +299,7 @@ const DATA = {
       "Pytest (diagram builders --check)"
      ],
      "lines": [
-      123
+      147
      ]
     }
    ]
@@ -281,8 +319,8 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      40,
-      43
+      33,
+      36
      ]
     },
     {
@@ -292,7 +330,7 @@ const DATA = {
       "Install Dependencies"
      ],
      "lines": [
-      52
+      45
      ]
     },
     {
@@ -302,7 +340,7 @@ const DATA = {
       "Ruff (lint and format)"
      ],
      "lines": [
-      55
+      48
      ]
     },
     {
@@ -312,7 +350,7 @@ const DATA = {
       "Mypy (strict)"
      ],
      "lines": [
-      60
+      53
      ]
     },
     {
@@ -322,7 +360,7 @@ const DATA = {
       "Import Linter (hexagonal layers)"
      ],
      "lines": [
-      65
+      58
      ]
     },
     {
@@ -332,7 +370,7 @@ const DATA = {
       "Pytest (coverage >= 85%)"
      ],
      "lines": [
-      68
+      61
      ]
     }
    ]
@@ -342,7 +380,7 @@ const DATA = {
    "job": "iac",
    "name": "AWS IaC",
    "meta": "ubuntu-latest, Terraform 1.16.2, Terragrunt 1.1.5",
-   "summary": "Format and convention checks of the Terraform modules and Terragrunt files, then the SAM template. Nothing is planned and no cloud is reached.",
+   "summary": "Format, convention and validate checks of the Terraform modules and Terragrunt files. Nothing is planned and no cloud is reached.",
    "tasks": [
     {
      "t": "Check out the code",
@@ -351,7 +389,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      76
+      69
      ]
     },
     {
@@ -361,7 +399,7 @@ const DATA = {
       "Setup IaC Tooling"
      ],
      "lines": [
-      79
+      72
      ]
     },
     {
@@ -371,7 +409,7 @@ const DATA = {
       "Terraform Format"
      ],
      "lines": [
-      85
+      78
      ]
     },
     {
@@ -381,7 +419,7 @@ const DATA = {
       "Terragrunt HCL Format"
      ],
      "lines": [
-      88
+      81
      ]
     },
     {
@@ -391,7 +429,7 @@ const DATA = {
       "Validate mandatory tags in root.hcl"
      ],
      "lines": [
-      92
+      85
      ]
     },
     {
@@ -401,27 +439,159 @@ const DATA = {
       "Validate S3 remote state"
      ],
      "lines": [
-      108
+      102
      ]
     },
     {
-     "t": "Install cfn-lint",
-     "do": "pip install cfn-lint; the SAM CLI comes with the runner image.",
+     "t": "Validate every module",
+     "do": "terraform init -backend=false and terraform validate of each aws/terraform/modules folder, in a clean copy without its lock file.",
      "steps": [
-      "Setup SAM CLI and cfn-lint"
+      "Terraform Validate (every module)"
      ],
      "lines": [
-      117
+      111
+     ]
+    }
+   ]
+  },
+  "aws_cfn": {
+   "file": "aws-ci.yml",
+   "job": "cloudformation",
+   "name": "AWS CloudFormation",
+   "meta": "ubuntu-latest, 20 min, Python 3.14, no AWS credentials",
+   "summary": "Offline checks of the root and nested templates of aws/cloudformation/templates, then an offline build. No cloud access.",
+   "tasks": [
+    {
+     "t": "Check out, set up Python",
+     "do": "Gets the code and Python 3.14.",
+     "steps": [
+      "Checkout Repository",
+      "Setup Python"
+     ],
+     "lines": [
+      135,
+      138
      ]
     },
     {
-     "t": "Validate the SAM template",
-     "do": "sam validate --lint, then cfn-lint, on aws/cloudformation/template.yaml.",
+     "t": "Install the pinned tools",
+     "do": "Two venvs installed with --require-hashes from aws/scripts/locks: cfn-lint and SAM CLI in one, Checkov in the other.",
      "steps": [
-      "Validate SAM Template"
+      "Install Pinned Tools"
      ],
      "lines": [
-      121
+      143
+     ]
+    },
+    {
+     "t": "Run cfn-lint",
+     "do": "cfn-lint on templates/root.yaml and templates/nested/*.yaml, region us-east-2.",
+     "steps": [
+      "cfn-lint"
+     ],
+     "lines": [
+      158
+     ]
+    },
+    {
+     "t": "Run sam validate --lint",
+     "do": "sam validate --lint on the root template and each nested template, with dummy credentials.",
+     "steps": [
+      "SAM Validate (lint)"
+     ],
+     "lines": [
+      164
+     ]
+    },
+    {
+     "t": "Run Checkov",
+     "do": "checkov on aws/cloudformation/templates (framework cloudformation); the skips are declared in each resource Metadata.",
+     "steps": [
+      "Checkov"
+     ],
+     "lines": [
+      175
+     ]
+    },
+    {
+     "t": "Offline build",
+     "do": "aws/scripts/cfn_build.py --env dev with example Cognito values: layer, function packages and the build copy of the templates in aws/.build.",
+     "steps": [
+      "Offline Build (packages and templates)"
+     ],
+     "lines": [
+      178
+     ]
+    },
+    {
+     "t": "SAM build of the root",
+     "do": "sam build of aws/.build/templates/root.yaml into a temporary folder.",
+     "steps": [
+      "SAM Build (built root template)"
+     ],
+     "lines": [
+      184
+     ]
+    }
+   ]
+  },
+  "aws_scripts": {
+   "file": "aws-ci.yml",
+   "job": "scripts",
+   "name": "AWS deploy scripts",
+   "meta": "ubuntu-latest, 15 min, Python 3.14, working directory aws/scripts",
+   "summary": "Checks the deploy and destroy scripts of aws/scripts. No cloud access.",
+   "tasks": [
+    {
+     "t": "Check out, set up Python",
+     "do": "Gets the code and Python 3.14 with the pip cache.",
+     "steps": [
+      "Checkout Repository",
+      "Setup Python"
+     ],
+     "lines": [
+      200,
+      203
+     ]
+    },
+    {
+     "t": "Install dependencies",
+     "do": "pip installs aws/scripts/requirements-dev.txt.",
+     "steps": [
+      "Install Dependencies"
+     ],
+     "lines": [
+      212
+     ]
+    },
+    {
+     "t": "Run ruff lint and format",
+     "do": "ruff check and ruff format --check on aws/scripts.",
+     "steps": [
+      "Ruff (lint and format)"
+     ],
+     "lines": [
+      215
+     ]
+    },
+    {
+     "t": "Run mypy (strict)",
+     "do": "mypy on aws/scripts.",
+     "steps": [
+      "Mypy (strict)"
+     ],
+     "lines": [
+      220
+     ]
+    },
+    {
+     "t": "Run pytest, coverage 85%",
+     "do": "Tests of the scripts; coverage under 85 percent fails the job.",
+     "steps": [
+      "Pytest (coverage >= 85%)"
+     ],
+     "lines": [
+      223
      ]
     }
    ]
@@ -549,10 +719,20 @@ const DATA = {
   "d_guard": {
    "file": "deploy.yml",
    "job": "deploy",
-   "name": "Guards and login",
-   "meta": "runs only if manual run or vars.DEPLOY_ON_PUSH == true (job deploy of deploy-dev.yml / deploy-prod.yml); ubuntu-latest, environment: dev|prod, concurrency deploy-<env>",
-   "summary": "First part of the single deploy job. It starts only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. Every guard runs before any change, then the job assumes the deployment role of the environment through OIDC.",
+   "name": "Guards and build",
+   "meta": "runs only if manual run or (vars.RUN_CI_ON_GITHUB != false and vars.DEPLOY_ON_PUSH == true) (job deploy of deploy-dev.yml / deploy-prod.yml); ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env>",
+   "summary": "First part of the single deploy job. It starts only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. The guards and the offline build run before any AWS credentials exist.",
    "tasks": [
+    {
+     "t": "Reject other IAC_TOOL values",
+     "do": "IAC_TOOL (GitHub variable, default cloudformation) must be cloudformation; any other value stops the job. Unset it to use the default.",
+     "steps": [
+      "Reject an unsupported IaC selector"
+     ],
+     "lines": [
+      43
+     ]
+    },
     {
      "t": "Check out the code",
      "do": "Gets the repository.",
@@ -560,67 +740,129 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      43
+      50
      ]
     },
+    {
+     "t": "Check the mode",
+     "do": "Input mode must be deploy or review-only, and review-only exists for dev only.",
+     "steps": [
+      "Validate the mode"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Require the dev rehearsal",
+     "do": "Prod only: the prod environment variable PROD_NESTED_POLICY_REHEARSAL must be 'passed' (set by the owner after a dev rehearsal passed); otherwise prod is blocked.",
+     "steps": [
+      "Require the nested policy rehearsal"
+     ],
+     "if": "inputs.environment == prod",
+     "lines": [
+      76
+     ]
+    },
+    {
+     "t": "Check the Cognito variables",
+     "do": "COGNITO_USER_POOL_ID and COGNITO_APP_CLIENT_ID of the GitHub environment must be set; only the missing names are printed.",
+     "steps": [
+      "Validate Cognito configuration"
+     ],
+     "lines": [
+      86
+     ]
+    },
+    {
+     "t": "Set up Python, script deps",
+     "do": "Python 3.14 and a venv with the runtime pins of aws/scripts/requirements.txt.",
+     "steps": [
+      "Setup Python",
+      "Install script dependencies"
+     ],
+     "lines": [
+      103,
+      109
+     ]
+    },
+    {
+     "t": "Install the SAM CLI",
+     "do": "SAM CLI from the hash-locked aws/scripts/locks/requirements-sam.txt, in its own venv.",
+     "steps": [
+      "Setup SAM CLI"
+     ],
+     "lines": [
+      117
+     ]
+    },
+    {
+     "t": "Build packages and templates",
+     "do": "aws/scripts/cfn_build.py --env <env>: base layer, function packages and the build copy of the templates, offline.",
+     "steps": [
+      "Build packages and templates"
+     ],
+     "lines": [
+      126
+     ]
+    }
+   ]
+  },
+  "d_front": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Front checks and login",
+   "meta": "runs only if manual run or (vars.RUN_CI_ON_GITHUB != false and vars.DEPLOY_ON_PUSH == true) (job deploy of deploy-dev.yml / deploy-prod.yml); ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env>",
+   "summary": "Second part of the deploy job: the composite action front-checks (shared with Destroy DEV) checks the branch and the configuration, assumes the deployment role through OIDC and runs the read-only front checks.",
+   "tasks": [
     {
      "t": "Check branch matches env",
-     "do": "Only develop may deploy dev and only main may deploy prod; anything else stops the job.",
+     "do": "Only develop may run dev and only main may run prod; anything else stops the job.",
      "steps": [
-      "Validate branch for the environment"
+      "Front checks"
      ],
      "lines": [
-      49
-     ]
-    },
-    {
-     "t": "Check IAC_TOOL",
-     "do": "The GitHub environment variable IAC_TOOL must be terraform or cloudformation; empty or other values stop the job.",
-     "steps": [
-      "Validate IaC Engine Selector"
-     ],
-     "lines": [
-      61
+      135
      ]
     },
     {
      "t": "Check variables and secrets",
-     "do": "AWS_REGION, ROLE_ARN, SUPPORT_EMAIL, AWS_ACCOUNT_ID and the two Cognito variables must be set; with terraform also ROUTE53_ZONE_ID (custom domain) and aws_region of env.hcl equal to AWS_REGION.",
+     "do": "AWS_REGION must be us-east-2, and ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL must be set; only the missing names are printed.",
      "steps": [
-      "Validate environment configuration"
+      "Front checks"
      ],
      "lines": [
-      79
-     ]
-    },
-    {
-     "t": "Set up Python 3.14",
-     "do": "Python for the Terragrunt hooks that package the Lambdas and build the layer.",
-     "steps": [
-      "Setup Python (Lambda packaging and layer build hooks)"
-     ],
-     "lines": [
-      122
+      135
      ]
     },
     {
      "t": "Assume the role (OIDC)",
-     "do": "configure-aws-credentials assumes ROLE_ARN with a short-lived session gha-<env>-<run id>.",
+     "do": "configure-aws-credentials assumes ROLE_ARN for one hour with the session gha-<env>-<run id>.",
      "steps": [
-      "Configure AWS Credentials"
+      "Front checks"
      ],
      "lines": [
-      127
+      135
      ]
     },
     {
      "t": "Verify the AWS account",
      "do": "The account id is masked in the log and must equal AWS_ACCOUNT_ID; otherwise the job stops before any change.",
      "steps": [
-      "Verify target AWS account"
+      "Front checks"
      ],
      "lines": [
-      134
+      135
+     ]
+    },
+    {
+     "t": "Boundary, old stacks, bucket",
+     "do": "aws/scripts/front_checks.py --bucket (read-only): the baseline permissions boundary exists, no stack of the old layout exists, and the SAM artifacts bucket named in SSM resolves in this account and us-east-2.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      135
      ]
     }
    ]
@@ -628,73 +870,102 @@ const DATA = {
   "d_apply": {
    "file": "deploy.yml",
    "job": "deploy",
-   "name": "Apply and smoke test",
-   "meta": "runs only if manual run or vars.DEPLOY_ON_PUSH == true (job deploy of deploy-dev.yml / deploy-prod.yml); ubuntu-latest, environment: dev|prod, concurrency deploy-<env>",
-   "summary": "Second part of the deploy job: exactly one engine runs, chosen by IAC_TOOL, then the smoke test calls the API without a token.",
+   "name": "Change set and smoke test",
+   "meta": "runs only if manual run or (vars.RUN_CI_ON_GITHUB != false and vars.DEPLOY_ON_PUSH == true) (job deploy of deploy-dev.yml / deploy-prod.yml); ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env>",
+   "summary": "Last part of the deploy job: aws/scripts/cfn_deploy.py deploys the root stack and its nested stacks through one reviewed change set, then the smoke test calls the API without a token.",
    "tasks": [
     {
-     "t": "Install Terraform, Terragrunt",
-     "do": "Composite action setup-iac (pinned versions, checksum-verified Terragrunt).",
+     "t": "Check the certificate param",
+     "do": "The SSM parameter of the API certificate (written by shared-resources) must exist; otherwise the owner action is named and the job stops.",
      "steps": [
-      "Setup IaC Tooling (Terraform & Terragrunt)"
+      "Deploy"
      ],
-     "if": "vars.IAC_TOOL == terraform",
      "lines": [
-      148
+      150
      ]
     },
     {
-     "t": "Terragrunt plan (all units)",
-     "do": "terragrunt run --all plan in aws/terraform/environments/<env>/us-east-2; the hooks run package_lambda.py and build_layer.py. The plan is shown, not saved.",
+     "t": "Assemble parameters, package",
+     "do": "cfn_params: parameters and tags of parameters/<env>-us-east-2.json plus the Cognito values and SUPPORT_EMAIL (masked). cfn_package: sam build and sam package to the artifacts bucket, prefix <repository>/<env>.",
      "steps": [
-      "Terragrunt Plan"
+      "Deploy"
      ],
-     "if": "vars.IAC_TOOL == terraform",
      "lines": [
-      155
+      150
      ]
     },
     {
-     "t": "Terragrunt apply (all units)",
-     "do": "terragrunt run --all apply of the same folder, units in dependency order (platform, services, edge).",
+     "t": "Create one root change set",
+     "do": "One change set of stk-useast2-oecalc-sls-<env> with its nested stacks (IncludeNestedStacks).",
      "steps": [
-      "Terragrunt Apply"
+      "Deploy"
      ],
-     "if": "vars.IAC_TOOL == terraform",
      "lines": [
-      160
+      150
      ]
     },
     {
-     "t": "SAM build",
-     "do": "sam build --cached --parallel in aws/cloudformation.",
+     "t": "Guard the change set",
+     "do": "cfn_guard waits for every nested change set: Add is allowed, Modify only without replacement; Remove, Import or a replacement refuses the whole change set, except the closed allow-list of AppStack.",
      "steps": [
-      "SAM Build"
+      "Deploy"
      ],
-     "if": "vars.IAC_TOOL == cloudformation",
      "lines": [
-      168
+      150
      ]
     },
     {
-     "t": "SAM deploy (one stack)",
-     "do": "sam deploy --config-env <env>: stack oecalc-sls-backend-<env> with the parameters of samconfig.toml, no change set confirmation.",
+     "t": "Check nested integrity",
+     "do": "The SHA-256 of every nested template in the change set must equal the uploaded object; any difference deletes the change set and stops. Review-only deletes the change set here.",
      "steps": [
-      "SAM Deploy"
+      "Deploy"
      ],
-     "if": "vars.IAC_TOOL == cloudformation",
      "lines": [
-      173
+      150
      ]
     },
     {
-     "t": "Smoke test: 401 without token",
-     "do": "POST /add without a token must return 401 (10 tries, 15 s apart). Terraform: every URL of api_base_urls. SAM: the URL of the ApiBaseUrl output.",
+     "t": "Execute the root change set",
+     "do": "Executes the root change set only (the nested change sets follow it).",
+     "steps": [
+      "Deploy"
+     ],
+     "if": "inputs.mode == deploy",
+     "lines": [
+      150
+     ]
+    },
+    {
+     "t": "Post-deploy checks",
+     "do": "Prod hardening, the stack outputs ApiBaseUrl and ApiRegionalDomainName for the next step, the function alias check and, in prod, the web ACL check.",
+     "steps": [
+      "Deploy"
+     ],
+     "if": "inputs.mode == deploy",
+     "lines": [
+      150
+     ]
+    },
+    {
+     "t": "Smoke test: 401 and CORS",
+     "do": "aws/scripts/smoke_test.py through the regional endpoint: POST without a token must answer 401, OPTIONS must carry the CORS header (10 tries, 15 s apart).",
      "steps": [
       "Smoke test"
      ],
+     "if": "inputs.mode == deploy",
      "lines": [
-      181
+      165
+     ]
+    },
+    {
+     "t": "Rehearse nested policies",
+     "do": "Dev only: cfn_deploy.py check-nested-policy sets the prod nested stack policies, reads them back and restores allow-all. A pass is the evidence for PROD_NESTED_POLICY_REHEARSAL.",
+     "steps": [
+      "Rehearse nested stack policies (cfn_deploy.py check-nested-policy --env dev)"
+     ],
+     "if": "inputs.environment == dev and inputs.mode == deploy",
+     "lines": [
+      188
      ]
     }
    ]
@@ -702,10 +973,20 @@ const DATA = {
   "x_guard": {
    "file": "destroy-dev.yml",
    "job": "destroy",
-   "name": "Guards and login",
-   "meta": "ubuntu-latest, 120 min, environment: dev, concurrency deploy-dev (shared with Deploy DEV)",
-   "summary": "First part of the destroy job: the request, the configuration and the account are checked before anything is read from the Terraform state.",
+   "name": "Guards and front checks",
+   "meta": "ubuntu-latest, 120 min, environment: dev, concurrency iac-dev (shared with Deploy DEV)",
+   "summary": "First part of the destroy job: the request, the configuration and the account are checked, with the same front checks as the deployment, before any stack is read.",
    "tasks": [
+    {
+     "t": "Reject other IAC_TOOL values",
+     "do": "IAC_TOOL (default cloudformation) must be cloudformation; any other value stops the job.",
+     "steps": [
+      "Reject an unsupported IaC selector"
+     ],
+     "lines": [
+      46
+     ]
+    },
     {
      "t": "Check out the code",
      "do": "Gets the repository.",
@@ -713,7 +994,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      55
+      53
      ]
     },
     {
@@ -723,37 +1004,69 @@ const DATA = {
       "Validate the request"
      ],
      "lines": [
-      58
+      56
+     ]
+    },
+    {
+     "t": "Set up Python, script deps",
+     "do": "Python 3.14 and a venv with the runtime pins of aws/scripts/requirements.txt.",
+     "steps": [
+      "Setup Python",
+      "Install script dependencies"
+     ],
+     "lines": [
+      72,
+      78
+     ]
+    },
+    {
+     "t": "Check branch matches env",
+     "do": "Front checks action: only develop may run dev.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      86
      ]
     },
     {
      "t": "Check variables and secrets",
-     "do": "AWS_REGION, ROLE_ARN and AWS_ACCOUNT_ID must be set, and AWS_REGION must equal aws_region of dev/env.hcl.",
+     "do": "AWS_REGION must be us-east-2, and ROLE_ARN and AWS_ACCOUNT_ID must be set.",
      "steps": [
-      "Validate environment configuration"
+      "Front checks"
      ],
      "lines": [
-      74
+      86
      ]
     },
     {
      "t": "Assume the role (OIDC)",
-     "do": "configure-aws-credentials assumes ROLE_ARN (session gha-destroy-dev-<run id>).",
+     "do": "configure-aws-credentials assumes ROLE_ARN for one hour (session gha-destroy-dev-<run id>).",
      "steps": [
-      "Configure AWS Credentials"
+      "Front checks"
      ],
      "lines": [
-      92
+      86
      ]
     },
     {
      "t": "Verify the AWS account",
      "do": "The account id is masked in the log and must equal AWS_ACCOUNT_ID.",
      "steps": [
-      "Verify target AWS account"
+      "Front checks"
      ],
      "lines": [
-      99
+      86
+     ]
+    },
+    {
+     "t": "Boundary and old stacks",
+     "do": "aws/scripts/front_checks.py (read-only): the baseline permissions boundary exists and no stack of the old layout exists.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      86
      ]
     }
    ]
@@ -761,49 +1074,30 @@ const DATA = {
   "x_run": {
    "file": "destroy-dev.yml",
    "job": "destroy",
-   "name": "Plan and destroy",
-   "meta": "ubuntu-latest, 120 min, environment: dev, concurrency deploy-dev (shared with Deploy DEV)",
-   "summary": "Second part of the destroy job. It works on the Terragrunt units of dev/us-east-2.",
+   "name": "Plan or destroy",
+   "meta": "ubuntu-latest, 120 min, environment: dev, concurrency iac-dev (shared with Deploy DEV)",
+   "summary": "Second part of the destroy job: aws/scripts/cfn_deploy.py destroy --env dev works on the root stack stk-useast2-oecalc-sls-dev and its nested stacks.",
    "tasks": [
     {
-     "t": "Install Terraform, Terragrunt",
-     "do": "Composite action setup-iac.",
+     "t": "List the stacks (plan)",
+     "do": "Mode plan: lists the status of the root stack and of each nested stack, with no write call, and says nothing was destroyed.",
      "steps": [
-      "Setup IaC Tooling"
+      "Plan or destroy"
      ],
+     "if": "inputs.mode == plan",
      "lines": [
-      110
+      96
      ]
     },
     {
-     "t": "Plan the destruction",
-     "do": "terragrunt run --all plan -destroy (lock timeout 300 s), saved to a temporary text file.",
+     "t": "Delete the root stack",
+     "do": "Mode destroy: deletes the root stack (CloudFormation deletes the nested stacks with it) and waits for DELETE_COMPLETE.",
      "steps": [
-      "Plan the destruction"
-     ],
-     "lines": [
-      116
-     ]
-    },
-    {
-     "t": "Write the summary",
-     "do": "Adds the plan lines per unit and the first 150 resources to the run summary; in mode plan it says nothing was destroyed.",
-     "steps": [
-      "Summary of what would be destroyed"
-     ],
-     "lines": [
-      121
-     ]
-    },
-    {
-     "t": "Destroy all units",
-     "do": "terragrunt run --all destroy -auto-approve, units in reverse dependency order.",
-     "steps": [
-      "Destroy"
+      "Plan or destroy"
      ],
      "if": "inputs.mode == destroy",
      "lines": [
-      138
+      96
      ]
     },
     {
@@ -814,18 +1108,18 @@ const DATA = {
      ],
      "if": "inputs.mode == destroy",
      "lines": [
-      144
+      107
      ]
     },
     {
      "t": "Check nothing is left",
-     "do": "aws/scripts/post_destroy_check.py (read-only, 4 retries 60 s apart): tagged resources, schedules, roles, secrets, KMS keys and log groups of the repository; exit 1 when something unexpected is left.",
+     "do": "aws/scripts/post_destroy_check.py (read-only, 4 retries 60 s apart): tagged resources, untagged kinds and the root stack of the repository; known residues are labelled; exit 1 when something unexpected is left.",
      "steps": [
       "Verify nothing is left behind"
      ],
      "if": "inputs.mode == destroy",
      "lines": [
-      157
+      120
      ]
     }
    ]
@@ -1162,62 +1456,52 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
-    }
-   ]
-  },
-  {
-   "id": "push-aws",
-   "group": "Pull requests and pushes (CI)",
-   "title": "Push touching aws/**",
-   "desc": "A push to develop or main that changes aws/**, .github/workflows/aws-* or deploy*.yml, for example the merge of a pull request.",
-   "result": "Green; this workflow deploys nothing.",
-   "trigger": {
-    "type": "push",
-    "title": "Push (paths aws/**)",
-    "ref": "develop or main",
-    "inputs": [],
-    "entry": "aws-ci.yml"
-   },
-   "stages": [
-    {
-     "id": "awspy",
-     "stage": "aws_py",
-     "lane": 0,
-     "via": "aws-ci.yml"
-    },
-    {
-     "id": "awsiac",
-     "stage": "aws_iac",
-     "lane": 1,
-     "via": "aws-ci.yml"
     }
    ]
   },
@@ -1225,7 +1509,7 @@ const DATA = {
    "id": "push-azure",
    "group": "Pull requests and pushes (CI)",
    "title": "Push touching azure/**",
-   "desc": "A push to develop or main that changes azure/** or .github/workflows/azure-*.",
+   "desc": "A push to develop or main that changes azure/** or .github/workflows/azure-*. aws-ci.yml has no push trigger: on a push the AWS gate runs only inside a deployment.",
    "result": "Green; nothing is deployed.",
    "trigger": {
     "type": "push",
@@ -1273,33 +1557,51 @@ const DATA = {
      "note": "git ls-files finds the file; the job fails and prints its name."
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1328,33 +1630,51 @@ const DATA = {
      "note": "git ls-files lists a tracked file that matches .gitignore."
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1364,7 +1684,7 @@ const DATA = {
    "group": "Pull requests and pushes (CI)",
    "title": "Architecture docs removed",
    "desc": "docs/architecture-infrastructure.md or docs/architecture-security.md was deleted or renamed.",
-   "result": "Red; the other jobs still finish.",
+   "result": "Red; the later checks of the job do not run; the other jobs still finish.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -1383,33 +1703,51 @@ const DATA = {
      "note": "One of the two segregated architecture documents is missing."
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1438,33 +1776,124 @@ const DATA = {
      "note": "The job prints every listed directory that does not exist."
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
+     "lane": 8,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "pr-ids",
+   "group": "Pull requests and pushes (CI)",
+   "title": "Account id in a versioned file",
+   "desc": "A template, parameter file, workflow or document holds a 12-digit account id or an ARN with an account.",
+   "result": "Red; the other jobs still finish. Replace the value with a placeholder.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 5,
+     "note": "no_identifiers.sh prints the file and line of each hit."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awspy",
+     "stage": "aws_py",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsiac",
+     "stage": "aws_iac",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
      "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "azpy",
+     "stage": "az_py",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "aziac",
+     "stage": "az_iac",
+     "lane": 7,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1473,7 +1902,7 @@ const DATA = {
    "id": "pr-diagrams",
    "group": "Pull requests and pushes (CI)",
    "title": "Diagram out of date",
-   "desc": "A workflow, the SAM template or the diagram data changed, but the committed page or draw.io file was not rebuilt. Moving a YAML step also changes the workflows page (line numbers).",
+   "desc": "A workflow, a CloudFormation template or the diagram data changed, but the committed page or draw.io file was not rebuilt. Moving a YAML step also changes the workflows page (line numbers).",
    "result": "Red; the other jobs still finish. Run the builder named in the error and commit its output.",
    "trigger": {
     "type": "pr",
@@ -1490,33 +1919,51 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 3,
@@ -1545,9 +1992,15 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 5,
@@ -1556,25 +2009,37 @@ const DATA = {
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1584,7 +2049,7 @@ const DATA = {
    "group": "Pull requests and pushes (CI)",
    "title": "Mandatory tag missing",
    "desc": "root.hcl of aws/terraform/environments lost a mandatory tag, or repo-name differs from the repository name.",
-   "result": "Red; the SAM template is not validated in this run.",
+   "result": "Red; the later tasks of the job do not run; the other jobs still finish.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -1600,46 +2065,64 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 4,
      "note": "The tag check fails; the later tasks of the job do not run."
     },
     {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
   },
   {
-   "id": "pr-sam",
+   "id": "pr-cfn",
    "group": "Pull requests and pushes (CI)",
-   "title": "SAM template invalid",
-   "desc": "aws/cloudformation/template.yaml breaks a sam validate --lint or cfn-lint rule.",
-   "result": "Red; the other jobs still finish.",
+   "title": "Template breaks cfn-lint",
+   "desc": "The root template or a nested template of aws/cloudformation/templates breaks a cfn-lint rule.",
+   "result": "Red; sam validate, Checkov and the build of the job do not run; the other jobs still finish.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -1655,36 +2138,54 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
      "via": "ci.yml",
      "outcome": "failed",
-     "failAt": 7,
-     "note": "sam validate or cfn-lint rejects the template."
+     "failAt": 2,
+     "note": "cfn-lint rejects the template."
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
+     "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1710,27 +2211,45 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 2,
@@ -1739,7 +2258,7 @@ const DATA = {
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml"
     }
    ]
@@ -1767,9 +2286,17 @@ const DATA = {
      "note": "Canceled: a newer commit replaced this run."
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Canceled: a newer commit replaced this run."
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Canceled: a newer commit replaced this run."
@@ -1777,7 +2304,23 @@ const DATA = {
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Canceled: a newer commit replaced this run."
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Canceled: a newer commit replaced this run."
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Canceled: a newer commit replaced this run."
@@ -1785,7 +2328,7 @@ const DATA = {
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Canceled: a newer commit replaced this run."
@@ -1793,7 +2336,7 @@ const DATA = {
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Canceled: a newer commit replaced this run."
@@ -1801,7 +2344,7 @@ const DATA = {
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Canceled: a newer commit replaced this run."
@@ -1830,47 +2373,71 @@ const DATA = {
      "lane": 0,
      "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
      "via": "ci.yml (from deploy-dev.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)",
+     "outcome": "skipped",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
+     "via": "ci.yml (from deploy-dev.yml)",
+     "outcome": "skipped",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "dguard",
@@ -1878,14 +2445,28 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true').",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false').",
+     "outcome": "skipped"
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Never starts.",
      "outcome": "skipped"
     },
     {
@@ -1893,7 +2474,7 @@ const DATA = {
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -1905,15 +2486,14 @@ const DATA = {
    "id": "dev-push-on",
    "group": "Deploy DEV",
    "title": "Push to develop, deploy on push",
-   "desc": "A push to develop with the repository variable DEPLOY_ON_PUSH = 'true'. IAC_TOOL of the dev GitHub environment is terraform.",
-   "result": "dev is updated by Terragrunt and answers 401 without a token on every prefix.",
+   "desc": "A push to develop with the repository variable DEPLOY_ON_PUSH = 'true'. The mode is deploy.",
+   "result": "The root stack of dev and its nested stacks are updated, the smoke test passes and the nested policy rehearsal runs.",
    "trigger": {
     "type": "push",
     "title": "Push to develop",
     "ref": "develop",
     "inputs": [
-     "DEPLOY_ON_PUSH = true (repository variable)",
-     "IAC_TOOL = terraform"
+     "DEPLOY_ON_PUSH = true (repository variable)"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1925,33 +2505,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -1960,43 +2558,55 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
-     "skip": [
-      3,
-      4
-     ],
-     "note": "Terragrunt plans and applies every unit, then the smoke test gets 401 on each prefix."
+     "note": "The change set passes the guard and the integrity check, runs, and the smoke test gets 401."
     }
    ]
   },
   {
-   "id": "dev-tf",
+   "id": "dev-deploy",
    "group": "Deploy DEV",
-   "title": "Manual run, Terragrunt",
-   "desc": "Run workflow on Deploy DEV from develop. A manual run always deploys, whatever DEPLOY_ON_PUSH says.",
-   "result": "dev is updated by Terragrunt and answers 401 without a token on every prefix.",
+   "title": "Manual run, deploy",
+   "desc": "Run workflow on Deploy DEV from develop with the default mode deploy. A manual run always deploys, whatever DEPLOY_ON_PUSH says.",
+   "result": "dev is updated through one reviewed change set; the smoke test gets 401 and the CORS header; the rehearsal passes.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2008,33 +2618,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2043,43 +2671,55 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
-     "skip": [
-      3,
-      4
-     ],
-     "note": "Terragrunt plans and applies every unit, then the smoke test gets 401 on each prefix."
+     "note": "The change set passes the guard and the integrity check, runs, and the smoke test gets 401."
     }
    ]
   },
   {
-   "id": "dev-cfn",
+   "id": "dev-review",
    "group": "Deploy DEV",
-   "title": "Manual run, SAM",
-   "desc": "The same run with IAC_TOOL = cloudformation in the dev GitHub environment.",
-   "result": "dev is the SAM stack oecalc-sls-backend-dev; the smoke test calls the URL of the stack output.",
+   "title": "Manual run, review only",
+   "desc": "Run workflow on Deploy DEV with mode review-only: the change set is created and checked, nothing is executed.",
+   "result": "Green; the job summary lists the changes, the change set is deleted and dev keeps its version.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = cloudformation"
+     "mode = review-only"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2091,33 +2731,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2126,29 +2784,46 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "skip": [
-      0,
-      1,
-      2
+      5,
+      6,
+      7,
+      8
      ],
-     "note": "SAM builds and deploys the stack oecalc-sls-backend-<env>, then the smoke test gets 401."
+     "note": "The guard and the integrity check pass; the change set is deleted and nothing runs after it."
     }
    ]
   },
@@ -2163,7 +2838,7 @@ const DATA = {
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2175,9 +2850,15 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)",
      "outcome": "failed",
      "failAt": 5,
@@ -2186,25 +2867,37 @@ const DATA = {
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2213,8 +2906,11 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
@@ -2224,11 +2920,22 @@ const DATA = {
      "outcome": "skipped"
     },
     {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Never starts.",
+     "outcome": "skipped"
+    },
+    {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -2239,15 +2946,15 @@ const DATA = {
   {
    "id": "dev-tool",
    "group": "Deploy DEV",
-   "title": "IAC_TOOL not set",
-   "desc": "The dev GitHub environment has no IAC_TOOL variable, or a value other than terraform and cloudformation.",
-   "result": "Red before any AWS call. Set IAC_TOOL in the environment and run again.",
+   "title": "IAC_TOOL set to another value",
+   "desc": "The variable IAC_TOOL holds a value other than cloudformation, for example terraform.",
+   "result": "Red before any AWS call. Unset IAC_TOOL (the default is cloudformation) and run again.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = (empty)"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2259,33 +2966,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2294,42 +3019,59 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "The engine selector rejects the value.",
+     "skip": [
+      3
+     ],
+     "note": "The selector check rejects the value.",
      "outcome": "failed",
-     "failAt": 2
+     "failAt": 0
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Never starts.",
+     "outcome": "skipped"
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "The job stopped in its first part."
+     "note": "Never starts."
     }
    ]
   },
   {
-   "id": "dev-config",
+   "id": "dev-cognito",
    "group": "Deploy DEV",
-   "title": "Variable or secret missing",
-   "desc": "For example SUPPORT_EMAIL or one of the two Cognito variables copied from the web page repository is empty.",
-   "result": "Red before any AWS call; the log names every missing value.",
+   "title": "Cognito variable missing",
+   "desc": "One of the two Cognito variables copied from the web page repository is empty in the dev GitHub environment.",
+   "result": "Red before any AWS call; the log names every missing variable.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2341,33 +3083,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2376,27 +3136,44 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "The configuration check lists what is missing and stops.",
+     "skip": [
+      3
+     ],
+     "note": "The Cognito check lists what is missing and stops.",
      "outcome": "failed",
-     "failAt": 3
+     "failAt": 4
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Never starts.",
+     "outcome": "skipped"
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "The job stopped in its first part."
+     "note": "Never starts."
     }
    ]
   },
@@ -2404,14 +3181,14 @@ const DATA = {
    "id": "dev-branch",
    "group": "Deploy DEV",
    "title": "Manual run from another branch",
-   "desc": "Run workflow on Deploy DEV from a feature branch. CI runs; the deploy job starts in the dev environment but the branch guard refuses it.",
+   "desc": "Run workflow on Deploy DEV from a feature branch. CI runs and the offline build is done; the branch check of the front checks refuses it.",
    "result": "Red; the dev role is never assumed.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "feature branch",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2423,33 +3200,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2458,14 +3253,146 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "refs/heads/<branch> cannot deploy dev.",
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "refs/heads/<branch> cannot run dev.",
+     "outcome": "failed",
+     "failAt": 0
+    },
+    {
+     "id": "dapply",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dfront"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    }
+   ]
+  },
+  {
+   "id": "dev-config",
+   "group": "Deploy DEV",
+   "title": "Variable or secret missing",
+   "desc": "For example SUPPORT_EMAIL or ROLE_ARN is not set in the dev GitHub environment, or AWS_REGION is not us-east-2.",
+   "result": "Red before any AWS call; the log names every missing value.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow (manual)",
+    "ref": "develop",
+    "inputs": [
+     "mode = deploy"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "awspy",
+     "stage": "aws_py",
+     "lane": 2,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsiac",
+     "stage": "aws_iac",
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "azpy",
+     "stage": "az_py",
+     "lane": 6,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "aziac",
+     "stage": "az_iac",
+     "lane": 7,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 8,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dguard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "awspy",
+      "awsiac",
+      "awscfn",
+      "awsscr",
+      "azpy",
+      "aziac",
+      "docs"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The configuration check lists what is missing and stops.",
      "outcome": "failed",
      "failAt": 1
     },
@@ -2474,11 +3401,11 @@ const DATA = {
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "The job stopped in its first part."
+     "note": "Never starts."
     }
    ]
   },
@@ -2493,7 +3420,7 @@ const DATA = {
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2505,33 +3432,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2540,42 +3485,58 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
      ],
      "via": "deploy-dev.yml",
      "note": "The session belongs to a different account; the log shows no account id.",
      "outcome": "failed",
-     "failAt": 6
+     "failAt": 3
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "The job stopped in its first part."
+     "note": "Never starts."
     }
    ]
   },
   {
-   "id": "dev-apply",
+   "id": "dev-front",
    "group": "Deploy DEV",
-   "title": "Terragrunt apply fails",
-   "desc": "A unit fails during apply (for example the certificate parameter of the shared edge is missing).",
-   "result": "Red. Units applied before the failure stay applied. Fix and run again.",
+   "title": "Account baseline not ready",
+   "desc": "The baseline permissions boundary or the SAM artifacts bucket of the account add-ons is missing, or a stack of the old layout still exists.",
+   "result": "Red, read-only: every front check runs and names the owner action.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2587,33 +3548,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2622,45 +3601,58 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "front_checks.py reports each failed check.",
+     "outcome": "failed",
+     "failAt": 4
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
-     "skip": [
-      3,
-      4
-     ],
-     "outcome": "failed",
-     "failAt": 2,
-     "note": "terragrunt run --all apply stops at the failing unit; the smoke test does not run."
+     "outcome": "skipped",
+     "note": "Never starts."
     }
    ]
   },
   {
-   "id": "dev-sam",
+   "id": "dev-guard",
    "group": "Deploy DEV",
-   "title": "SAM deploy fails",
-   "desc": "With IAC_TOOL = cloudformation the change set of the stack fails (for example the certificate parameter does not resolve).",
-   "result": "Red. CloudFormation rolls the stack back to its previous state; the smoke test does not run.",
+   "title": "Change set refused",
+   "desc": "The change set would remove or replace a resource outside the closed allow-list of AppStack.",
+   "result": "Red; the change set is not executed and dev keeps its version. The owner reviews the change.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = cloudformation"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2672,33 +3664,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2707,46 +3717,57 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
-     "skip": [
-      0,
-      1,
-      2
-     ],
      "outcome": "failed",
-     "failAt": 4,
-     "note": "sam deploy reports the failed stack update."
+     "failAt": 3,
+     "note": "cfn_guard refuses the whole root change set."
     }
    ]
   },
   {
    "id": "dev-smoke",
    "group": "Deploy DEV",
-   "title": "Smoke test does not get 401",
-   "desc": "The apply worked but POST /add without a token keeps answering something other than 401 after 10 tries (DNS not ready, authorizer missing).",
-   "result": "Red; the new version stays deployed.",
+   "title": "Smoke test fails",
+   "desc": "The change set ran but POST without a token does not answer 401, or OPTIONS lacks the CORS header, after 10 tries (a 403 points to a missing base path mapping or a WAF block).",
+   "result": "Red; the new version stays deployed and the rehearsal does not run.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2758,33 +3779,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2793,30 +3832,42 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "skip": [
+      3
+     ],
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
-     "skip": [
-      3,
-      4
-     ],
      "outcome": "failed",
-     "failAt": 5,
-     "note": "Ten tries, 15 seconds apart, never return 401."
+     "failAt": 7,
+     "note": "Ten tries, 15 seconds apart, never pass both checks."
     }
    ]
   },
@@ -2824,14 +3875,14 @@ const DATA = {
    "id": "dev-queued",
    "group": "Deploy DEV",
    "title": "Waiting run replaced",
-   "desc": "Two more deploying runs start (manual, or pushes with DEPLOY_ON_PUSH = 'true') while a deployment of dev runs. concurrency deploy-dev never cancels the running job, but only one run may wait: the older waiting one is cancelled.",
+   "desc": "Two more deploying runs start while a deployment of dev runs. concurrency iac-dev never cancels the running job, but only one run may wait: the older waiting one is cancelled.",
    "result": "The running deployment finishes, the newest run deploys after it, the middle one never deploys.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform"
+     "mode = deploy"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2843,33 +3894,51 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-dev.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-dev.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-dev.yml"
     },
     {
@@ -2878,22 +3947,36 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-dev.yml",
-     "note": "Cancelled while waiting for the deploy-dev group.",
+     "note": "Cancelled while waiting for the iac-dev group.",
      "outcome": "canceled"
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Never starts.",
+     "outcome": "skipped"
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -2923,47 +4006,71 @@ const DATA = {
      "lane": 0,
      "via": "deploy-prod.yml",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-prod.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
      "via": "ci.yml (from deploy-prod.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-prod.yml)",
+     "outcome": "skipped",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
+     "via": "ci.yml (from deploy-prod.yml)",
+     "outcome": "skipped",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-prod.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-prod.yml)",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-prod.yml",
      "outcome": "skipped",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true')."
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false')."
     },
     {
      "id": "dguard",
@@ -2971,14 +4078,28 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-prod.yml",
-     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true').",
+     "note": "Skipped: the job condition is false (a push, and the repository variable DEPLOY_ON_PUSH is not 'true' or RUN_CI_ON_GITHUB is 'false').",
+     "outcome": "skipped"
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-prod.yml",
+     "note": "Never starts.",
      "outcome": "skipped"
     },
     {
@@ -2986,7 +4107,7 @@ const DATA = {
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-prod.yml",
      "outcome": "skipped",
@@ -2998,15 +4119,14 @@ const DATA = {
    "id": "prod-push-on",
    "group": "Deploy PROD",
    "title": "Push to main, deploy on push",
-   "desc": "A merge to main with DEPLOY_ON_PUSH = 'true'. CI runs first, then the deployment.",
-   "result": "prod is updated by Terragrunt; the smoke test gets 401 on every prefix.",
+   "desc": "A merge to main with DEPLOY_ON_PUSH = 'true' and PROD_NESTED_POLICY_REHEARSAL = 'passed'. CI runs first, then the deployment.",
+   "result": "prod is updated through one reviewed change set; the smoke test passes.",
    "trigger": {
     "type": "push",
     "title": "Push to main",
     "ref": "main",
     "inputs": [
-     "DEPLOY_ON_PUSH = true (repository variable)",
-     "IAC_TOOL = terraform"
+     "DEPLOY_ON_PUSH = true (repository variable)"
     ],
     "entry": "deploy-prod.yml"
    },
@@ -3018,33 +4138,51 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-prod.yml"
     },
     {
@@ -3053,44 +4191,54 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-prod.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-prod.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-prod.yml",
      "skip": [
-      3,
-      4
+      8
      ],
-     "note": "Terragrunt plans and applies every unit, then the smoke test gets 401 on each prefix."
+     "note": "The change set passes the guard and the integrity check, runs, and the smoke test gets 401."
     }
    ]
   },
   {
-   "id": "prod-tf",
+   "id": "prod-manual",
    "group": "Deploy PROD",
-   "title": "Manual run, Terragrunt",
-   "desc": "Run workflow on Deploy PROD from main. A manual run always deploys, whatever DEPLOY_ON_PUSH says.",
-   "result": "prod is updated by Terragrunt; the smoke test gets 401 on every prefix.",
+   "title": "Manual run",
+   "desc": "Run workflow on Deploy PROD from main. A manual run always deploys, whatever DEPLOY_ON_PUSH says. The prod environment provides its secrets and, when configured, its approval.",
+   "result": "prod is updated through one reviewed change set, hardened and checked; the smoke test passes.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "main",
-    "inputs": [
-     "IAC_TOOL = terraform"
-    ],
+    "inputs": [],
     "entry": "deploy-prod.yml"
    },
    "stages": [
@@ -3101,33 +4249,51 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-prod.yml"
     },
     {
@@ -3136,44 +4302,54 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-prod.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-prod.yml",
+     "note": "The job now holds a one-hour session of the deployment role of the verified account."
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-prod.yml",
      "skip": [
-      3,
-      4
+      8
      ],
-     "note": "Terragrunt plans and applies every unit, then the smoke test gets 401 on each prefix."
+     "note": "The change set passes the guard and the integrity check, runs, and the smoke test gets 401."
     }
    ]
   },
   {
-   "id": "prod-cfn",
+   "id": "prod-rehearsal",
    "group": "Deploy PROD",
-   "title": "Manual run, SAM",
-   "desc": "The same with IAC_TOOL = cloudformation in the prod environment.",
-   "result": "prod is the SAM stack oecalc-sls-backend-prod.",
+   "title": "Rehearsal not recorded",
+   "desc": "PROD_NESTED_POLICY_REHEARSAL is not 'passed': the dev rehearsal of the nested stack policies has not been recorded by the owner.",
+   "result": "Red before any AWS call. Deploy dev, check the rehearsal step, then set the variable.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "main",
-    "inputs": [
-     "IAC_TOOL = cloudformation"
-    ],
+    "inputs": [],
     "entry": "deploy-prod.yml"
    },
    "stages": [
@@ -3184,33 +4360,51 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-prod.yml"
     },
     {
@@ -3219,29 +4413,41 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-prod.yml",
-     "note": "Every guard passes; the job now holds a short-lived session of the deployment role."
+     "note": "Prod is blocked until the rehearsal is recorded.",
+     "outcome": "failed",
+     "failAt": 3
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-prod.yml",
+     "note": "Never starts.",
+     "outcome": "skipped"
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-prod.yml",
-     "skip": [
-      0,
-      1,
-      2
-     ],
-     "note": "SAM builds and deploys the stack oecalc-sls-backend-<env>, then the smoke test gets 401."
+     "outcome": "skipped",
+     "note": "Never starts."
     }
    ]
   },
@@ -3249,15 +4455,13 @@ const DATA = {
    "id": "prod-branch",
    "group": "Deploy PROD",
    "title": "Manual run from develop",
-   "desc": "Run workflow on Deploy PROD from develop. CI runs; the branch guard then refuses the deployment.",
+   "desc": "Run workflow on Deploy PROD from develop. CI runs; the branch check of the front checks then refuses the deployment.",
    "result": "Red; the prod role is never assumed.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
     "ref": "develop",
-    "inputs": [
-     "IAC_TOOL = terraform"
-    ],
+    "inputs": [],
     "entry": "deploy-prod.yml"
    },
    "stages": [
@@ -3268,33 +4472,51 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "awspy",
      "stage": "aws_py",
-     "lane": 1,
+     "lane": 2,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "awsiac",
      "stage": "aws_iac",
-     "lane": 2,
+     "lane": 3,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awscfn",
+     "stage": "aws_cfn",
+     "lane": 4,
+     "via": "ci.yml (from deploy-prod.yml)"
+    },
+    {
+     "id": "awsscr",
+     "stage": "aws_scripts",
+     "lane": 5,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "azpy",
      "stage": "az_py",
-     "lane": 3,
+     "lane": 6,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "aziac",
      "stage": "az_iac",
-     "lane": 4,
+     "lane": 7,
      "via": "ci.yml (from deploy-prod.yml)"
     },
     {
      "id": "docs",
      "stage": "docs",
-     "lane": 5,
+     "lane": 8,
      "via": "deploy-prod.yml"
     },
     {
@@ -3303,27 +4525,40 @@ const DATA = {
      "lane": 0,
      "after": [
       "gov",
+      "lint",
       "awspy",
       "awsiac",
+      "awscfn",
+      "awsscr",
       "azpy",
       "aziac",
       "docs"
      ],
      "via": "deploy-prod.yml",
-     "note": "refs/heads/develop cannot deploy prod.",
+     "note": "Every guard passes and the offline build is ready; no AWS credentials exist yet."
+    },
+    {
+     "id": "dfront",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "dguard"
+     ],
+     "via": "deploy-prod.yml",
+     "note": "refs/heads/develop cannot run prod.",
      "outcome": "failed",
-     "failAt": 1
+     "failAt": 0
     },
     {
      "id": "dapply",
      "stage": "d_apply",
      "lane": 0,
      "after": [
-      "dguard"
+      "dfront"
      ],
      "via": "deploy-prod.yml",
      "outcome": "skipped",
-     "note": "The job stopped in its first part."
+     "note": "Never starts."
     }
    ]
   },
@@ -3332,7 +4567,7 @@ const DATA = {
    "group": "Destroy DEV",
    "title": "Plan only (default)",
    "desc": "Run workflow with the default mode plan.",
-   "result": "The run summary lists what would be destroyed. Nothing is touched.",
+   "result": "The log lists the root stack and each nested stack with its status. Nothing is touched.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
@@ -3360,11 +4595,11 @@ const DATA = {
      ],
      "via": "destroy-dev.yml",
      "skip": [
-      3,
-      4,
-      5
+      1,
+      2,
+      3
      ],
-     "note": "Only the plan and the summary run; nothing is destroyed."
+     "note": "Only the list of stacks runs; nothing is destroyed."
     }
    ]
   },
@@ -3373,7 +4608,7 @@ const DATA = {
    "group": "Destroy DEV",
    "title": "Destroy, confirmed",
    "desc": "Mode destroy with the repository name typed in confirm. Teardown order across repositories: backends first, then the web page, then shared-resources.",
-   "result": "The Terragrunt units of dev are gone; the summary asks to refresh the shared edge and set API_WEIGHT_SLS to 0.",
+   "result": "The root stack of dev and its nested stacks are gone; the summary asks to refresh the shared edge and set API_WEIGHT_SLS to 0.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
@@ -3400,7 +4635,10 @@ const DATA = {
       "xg"
      ],
      "via": "destroy-dev.yml",
-     "note": "Every unit is destroyed, then the read-only check finds nothing left."
+     "skip": [
+      0
+     ],
+     "note": "The root stack and its nested stacks are deleted, then the read-only check finds nothing left."
     }
    ]
   },
@@ -3428,7 +4666,7 @@ const DATA = {
      "via": "destroy-dev.yml",
      "note": "confirm does not equal the repository name.",
      "outcome": "failed",
-     "failAt": 1
+     "failAt": 2
     },
     {
      "id": "xr",
@@ -3467,7 +4705,7 @@ const DATA = {
      "via": "destroy-dev.yml",
      "note": "Only develop can destroy dev.",
      "outcome": "failed",
-     "failAt": 1
+     "failAt": 2
     },
     {
      "id": "xr",
@@ -3485,9 +4723,9 @@ const DATA = {
   {
    "id": "x-fail",
    "group": "Destroy DEV",
-   "title": "Destroy fails midway",
-   "desc": "terragrunt destroy fails on one unit (for example a lock held longer than 300 seconds).",
-   "result": "Red. Units destroyed before the failure stay destroyed; the notice and the check do not run. Run again.",
+   "title": "Destroy fails",
+   "desc": "The deletion of the root stack does not reach DELETE_COMPLETE (for example a resource CloudFormation cannot delete).",
+   "result": "Red. Resources deleted before the failure stay deleted; the notice and the check do not run. Fix and run again.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",
@@ -3514,9 +4752,12 @@ const DATA = {
       "xg"
      ],
      "via": "destroy-dev.yml",
-     "note": "The destroy stops at the failing unit.",
+     "skip": [
+      0
+     ],
+     "note": "The stack deletion fails or times out.",
      "outcome": "failed",
-     "failAt": 3
+     "failAt": 1
     }
    ]
   },
@@ -3552,9 +4793,12 @@ const DATA = {
       "xg"
      ],
      "via": "destroy-dev.yml",
+     "skip": [
+      0
+     ],
      "note": "post_destroy_check.py exits 1 after its retries.",
      "outcome": "failed",
-     "failAt": 5
+     "failAt": 3
     }
    ]
   },

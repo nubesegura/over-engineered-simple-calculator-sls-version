@@ -1,0 +1,223 @@
+{
+  "description": "Parameter change publishes a version of every function (13.25)",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcAddFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcSubFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcMulFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcDivFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "HistoryWriterFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "HistoryReaderFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcAddFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcAddFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcSubFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcSubFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcMulFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcMulFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcDivFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcDivFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "HistoryWriterFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "HistoryWriterFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "HistoryReaderFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "HistoryReaderFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcAddFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcSubFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcMulFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcDivFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "HistoryWriterFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "HistoryReaderFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      }
+    ]
+  }
+}

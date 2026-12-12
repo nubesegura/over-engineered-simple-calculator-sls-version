@@ -1,0 +1,355 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Messaging layer: event bus and archive, internal errors topic, history queue,
+  dead-letter queues, their policies and the dead-letter alarms.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment type
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  StrippedRegion:
+    Type: String
+    Description: Region without dashes, used in resource names (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  SupportEmail:
+    Type: String
+    Description: Recipient of the internal errors topic subscription
+    NoEcho: true
+    AllowedPattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+
+  EventArchiveRetentionDays:
+    Type: Number
+    Description: Event archive retention in days
+    MinValue: 1
+
+  KmsKeyId:
+    Type: String
+    Description: Id of the main CMK that encrypts the topic and the queues
+    AllowedPattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+
+Resources:
+  # ----------------------------------------------------------------------------
+  # Event bus and archive
+  # ----------------------------------------------------------------------------
+  MainEventBus:
+    Type: AWS::Events::EventBus
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Name: !Sub "evb-${StrippedRegion}-${Context}-${EnvironmentType}"
+
+  MainEventBusPolicy:
+    Type: AWS::Events::EventBusPolicy
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      EventBusName: !Ref MainEventBus
+      StatementId: OnlyThisAccountPutsEvents
+      Statement:
+        Effect: Allow
+        Principal:
+          AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+        Action: "events:PutEvents"
+        Resource: !GetAtt MainEventBus.Arn
+
+  MainEventArchive:
+    Type: AWS::Events::Archive
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      ArchiveName: !Sub "evba-${StrippedRegion}-${Context}-${EnvironmentType}"
+      SourceArn: !GetAtt MainEventBus.Arn
+      RetentionDays: !Ref EventArchiveRetentionDays
+
+  # ----------------------------------------------------------------------------
+  # Internal errors: rule -> topic, with a dead-letter queue
+  # ----------------------------------------------------------------------------
+  InternalErrorsTopic:
+    Type: AWS::SNS::Topic
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TopicName: !Sub "sns-${StrippedRegion}-${Context}-internal-errors-${EnvironmentType}"
+      KmsMasterKeyId: !Ref KmsKeyId
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref SupportEmail
+
+  InternalErrorsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Topics:
+        - !Ref InternalErrorsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Id: InternalErrorsTopicPolicy
+        Statement:
+          - Sid: AllowEventBridgeRule
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sns:Publish"
+            Resource: !Ref InternalErrorsTopic
+            Condition:
+              ArnEquals:
+                "aws:SourceArn": !GetAtt InternalErrorsRule.Arn
+          - Sid: AllowCloudWatchAlarms
+            Effect: Allow
+            Principal:
+              Service: "cloudwatch.amazonaws.com"
+            Action: "sns:Publish"
+            Resource: !Ref InternalErrorsTopic
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref "AWS::AccountId"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - "sns:Publish"
+              - "sns:Subscribe"
+            Resource: !Ref InternalErrorsTopic
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  AlertsDlq:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      QueueName: !Sub "sqs-${StrippedRegion}-${Context}-alerts-dlq-${EnvironmentType}"
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !Ref KmsKeyId
+      KmsDataKeyReusePeriodSeconds: 300
+
+  AlertsDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Queues:
+        - !Ref AlertsDlq
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowInternalErrorsRuleDeadLetters
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sqs:SendMessage"
+            Resource: !GetAtt AlertsDlq.Arn
+            Condition:
+              ArnEquals:
+                "aws:SourceArn": !GetAtt InternalErrorsRule.Arn
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "sqs:*"
+            Resource: !GetAtt AlertsDlq.Arn
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  InternalErrorsRule:
+    Type: AWS::Events::Rule
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Name: !Sub "evr-${StrippedRegion}-${Context}-internal-errors-${EnvironmentType}"
+      Description: "Capture internal errors and route to SNS"
+      EventBusName: !Ref MainEventBus
+      EventPattern:
+        source:
+          - "calculator.errors"
+        detail-type:
+          - "InternalErrorOccurred"
+      Targets:
+        - Id: SnsErrorsTarget
+          Arn: !Ref InternalErrorsTopic
+          DeadLetterConfig:
+            Arn: !GetAtt AlertsDlq.Arn
+          RetryPolicy:
+            MaximumEventAgeInSeconds: 86400
+            MaximumRetryAttempts: 185
+
+  # ----------------------------------------------------------------------------
+  # History: rule -> queue, with a dead-letter queue
+  # ----------------------------------------------------------------------------
+  HistoryDlq:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      QueueName: !Sub "sqs-${StrippedRegion}-${Context}-history-dlq-${EnvironmentType}"
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !Ref KmsKeyId
+      KmsDataKeyReusePeriodSeconds: 300
+
+  HistoryDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Queues:
+        - !Ref HistoryDlq
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCalculationPerformedRuleDeadLetters
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sqs:SendMessage"
+            Resource: !GetAtt HistoryDlq.Arn
+            Condition:
+              ArnEquals:
+                "aws:SourceArn": !GetAtt CalculationPerformedRule.Arn
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "sqs:*"
+            Resource: !GetAtt HistoryDlq.Arn
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  HistoryQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      QueueName: !Sub "sqs-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+      KmsMasterKeyId: !Ref KmsKeyId
+      KmsDataKeyReusePeriodSeconds: 300
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt HistoryDlq.Arn
+        maxReceiveCount: 3
+
+  HistoryQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Queues:
+        - !Ref HistoryQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventsRule
+            Effect: Allow
+            Principal:
+              Service: "events.amazonaws.com"
+            Action: "sqs:SendMessage"
+            Resource: !GetAtt HistoryQueue.Arn
+            Condition:
+              ArnEquals:
+                "aws:SourceArn": !GetAtt CalculationPerformedRule.Arn
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "sqs:*"
+            Resource: !GetAtt HistoryQueue.Arn
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  CalculationPerformedRule:
+    Type: AWS::Events::Rule
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Name: !Sub "evr-${StrippedRegion}-${Context}-calc-performed-${EnvironmentType}"
+      Description: "Routes CalculationPerformed events from calculator.core to SQS history"
+      EventBusName: !Ref MainEventBus
+      EventPattern:
+        source:
+          - "calculator.core"
+        detail-type:
+          - "CalculationPerformed"
+      Targets:
+        - Id: SqsHistoryTarget
+          Arn: !GetAtt HistoryQueue.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt HistoryDlq.Arn
+          RetryPolicy:
+            MaximumEventAgeInSeconds: 3600
+            MaximumRetryAttempts: 10
+
+  # ----------------------------------------------------------------------------
+  # Dead-letter queue alarms (notify the internal errors topic)
+  # ----------------------------------------------------------------------------
+  AlertsDlqNotEmptyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-alerts-dlq-not-empty-${EnvironmentType}"
+      AlarmDescription: !Sub "Internal error alerts could not be delivered to ${InternalErrorsTopic.TopicName}"
+      ComparisonOperator: GreaterThanThreshold
+      EvaluationPeriods: 1
+      MetricName: ApproximateNumberOfMessagesVisible
+      Namespace: AWS/SQS
+      Period: 300
+      Statistic: Maximum
+      Threshold: 0
+      TreatMissingData: notBreaching
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt AlertsDlq.QueueName
+      AlarmActions:
+        - !Ref InternalErrorsTopic
+
+  HistoryDlqNotEmptyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-dlq-not-empty-${EnvironmentType}"
+      AlarmDescription: !Sub "Messages found in DLQ ${HistoryDlq.QueueName}"
+      ComparisonOperator: GreaterThanThreshold
+      EvaluationPeriods: 1
+      MetricName: ApproximateNumberOfMessagesVisible
+      Namespace: AWS/SQS
+      Period: 300
+      Statistic: Maximum
+      Threshold: 0
+      TreatMissingData: notBreaching
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt HistoryDlq.QueueName
+      AlarmActions:
+        - !Ref InternalErrorsTopic
+
+Outputs:
+  EventBusName:
+    Description: Main event bus name
+    Value: !Ref MainEventBus
+
+  EventBusArn:
+    Description: Main event bus ARN
+    Value: !GetAtt MainEventBus.Arn
+
+  InternalErrorsTopicArn:
+    Description: Internal errors topic ARN (alarm destination)
+    Value: !Ref InternalErrorsTopic
+
+  HistoryQueueName:
+    Description: History queue name
+    Value: !GetAtt HistoryQueue.QueueName
+
+  HistoryQueueArn:
+    Description: History queue ARN
+    Value: !GetAtt HistoryQueue.Arn

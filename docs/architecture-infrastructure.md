@@ -23,7 +23,7 @@ flowchart TB
 
 ## 2. AWS Serverless Infrastructure Topology
 
-In AWS, each environment (`dev`, `prod`) lives in a dedicated AWS account. Within an environment, `_global/` is the place for account-wide units and `<region>/` holds the regional units (`us-east-2`: `platform`, `services`, `edge`).
+In AWS, each environment (`dev`, `prod`) lives in a dedicated AWS account and is one CloudFormation root stack (`stk-useast2-oecalc-sls-<env>`) in `us-east-2` with four nested stacks: `SecurityStack` (KMS key), `MessagingStack` (event bus, topic, queues), `DataStack` (history table) and `AppStack` (API, functions, alarms). The templates are in `aws/cloudformation/templates/`; the resource list is in [architecture.md](architecture.md).
 
 ```mermaid
 flowchart TB
@@ -32,11 +32,11 @@ flowchart TB
         subgraph Region_Primary["Active Region: us-east-2"]
             direction TB
             
-            subgraph Edge_Tier["Edge Tier (edge/api)"]
+            subgraph Edge_Tier["Edge Tier (AppStack: API)"]
                 APIGW_Inst["API Gateway REST API<br/>Custom Domain + Regional Cert"]
             end
             
-            subgraph Service_Tier["Compute Tier (services/)"]
+            subgraph Service_Tier["Compute Tier (AppStack: functions)"]
                 Lambda_Add["Lambda: calc-add<br/>(ARM64, Python 3.14)"]
                 Lambda_Sub["Lambda: calc-sub"]
                 Lambda_Mul["Lambda: calc-mul"]
@@ -45,20 +45,20 @@ flowchart TB
                 Lambda_Writer["Lambda: history-writer"]
             end
             
-            subgraph Messaging_Tier["Messaging Tier (platform/messaging & sqs-history)"]
+            subgraph Messaging_Tier["Messaging Tier (MessagingStack)"]
                 EVB_Bus["EventBridge Custom Bus<br/>+ Event Archive"]
                 SQS_History["SQS History Queue<br/>+ Dead Letter Queue (DLQ)"]
                 SNS_Errors["SNS Internal Error Topic<br/>+ Email Alerts"]
                 SQS_Alerts_DLQ["SQS Alerts DLQ"]
             end
             
-            subgraph Data_Tier["Data Tier (platform/data)"]
+            subgraph Data_Tier["Data Tier (DataStack)"]
                 DDB_Table[("DynamoDB History Table<br/>(On-Demand, GSI: by-occurred-at)")]
             end
         end
 
-        subgraph Region_Secondary["Another region: same layout"]
-            Secondary_Note["The folder hierarchy accepts another region (e.g., us-west-2) as a sibling of us-east-2"]
+        subgraph Region_Secondary["Other regions: not deployed"]
+            Secondary_Note["The stacks and scripts are fixed to the aws partition and us-east-2"]
         end
     end
 

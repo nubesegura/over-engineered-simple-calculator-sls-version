@@ -1,0 +1,35 @@
+{
+  "description": "Association removed and added is still refused",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "ApiWebAclAssociation",
+          "ResourceType": "AWS::WAFv2::WebACLAssociation"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "ApiWebAclAssociation",
+          "ResourceType": "AWS::WAFv2::WebACLAssociation"
+        }
+      }
+    ]
+  }
+}

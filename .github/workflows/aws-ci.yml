@@ -1,16 +1,9 @@
 name: AWS CI
 
 # Isolated CI quality gate for AWS assets (Python application, Terraform/Terragrunt, SAM templates).
-# Pull requests reach it through ci.yml; it also runs on pushes to develop and main.
+# Pull requests reach it through ci.yml, and the deploy workflows reach it through ci.yml too
+# (workflow_call); it has no push trigger of its own, so a push is gated only by the deploy workflow.
 on:
-  push:
-    branches:
-      - develop
-      - main
-    paths:
-      - 'aws/**'
-      - '.github/workflows/aws-*'
-      - '.github/workflows/deploy*.yml'
   workflow_call:
 
 permissions:
@@ -31,17 +24,17 @@ env:
 jobs:
   python:
     name: AWS Python (lint, types, layers, tests)
-    if: vars.RUN_CI_ON_GITHUB != 'false'
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: aws/src/calculator_core
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -70,11 +63,11 @@ jobs:
 
   iac:
     name: AWS IaC (Terraform, Terragrunt & SAM)
-    if: vars.RUN_CI_ON_GITHUB != 'false'
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup IaC Tooling
         uses: ./.github/actions/setup-iac
@@ -91,8 +84,9 @@ jobs:
 
       - name: Validate mandatory tags in root.hcl
         working-directory: aws/terraform/environments
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          REPO_NAME="${{ github.event.repository.name }}"
           for key in team-owner project-name app-name repo-name env-type; do
             if ! grep -qE "^\s*\"$key\"\s*=" root.hcl; then
               echo "::error file=aws/terraform/environments/root.hcl::Mandatory tag '$key' is missing from mandatory_tags"
@@ -114,11 +108,117 @@ jobs:
           fi
           echo "S3 remote state configured"
 
-      - name: Setup SAM CLI and cfn-lint
+      - name: Terraform Validate (every module)
         run: |
-          pip install cfn-lint
+          set -euo pipefail
+          # Each module is validated in a clean copy, without its lock file, so the working tree stays untouched.
+          work="$RUNNER_TEMP/terraform-modules"
+          rm -rf "$work"
+          mkdir -p "$work"
+          for module in aws/terraform/modules/*/; do
+            name="$(basename "$module")"
+            echo "Validating $name"
+            mkdir "$work/$name"
+            tar -C "$module" --exclude=.terraform --exclude=.terraform.lock.hcl -cf - . | tar -C "$work/$name" -xf -
+            terraform -chdir="$work/$name" init -backend=false -input=false
+            terraform -chdir="$work/$name" validate
+          done
 
-      - name: Validate SAM Template
+  # Offline: no AWS credentials. Tools are pinned; checkov reads the skips declared in each
+  # resource Metadata.
+  cloudformation:
+    name: AWS CloudFormation (cfn-lint, sam validate, checkov, build)
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Pinned Tools
         run: |
-          sam validate --lint --template-file aws/cloudformation/template.yaml
-          cfn-lint aws/cloudformation/template.yaml
+          # Separate venvs: checkov and aws-sam-cli pin different boto3 versions. Every install is
+          # hash-locked (aws/scripts/locks); the top-level pins live in the matching .in files.
+          # cfn-lint stays at 1.48.1 (aws/scripts/locks/cfn.in): the newer 1.63.0 rejects
+          # Globals.Function.AutoPublishAliasAllProperties (E3724). Re-test the templates on every bump.
+          python -m venv "$RUNNER_TEMP/cfn-venv"
+          "$RUNNER_TEMP/cfn-venv/bin/python" -m pip install --disable-pip-version-check \
+            --require-hashes -r aws/scripts/locks/requirements-cfn.txt
+          python -m venv "$RUNNER_TEMP/checkov-venv"
+          "$RUNNER_TEMP/checkov-venv/bin/python" -m pip install --disable-pip-version-check \
+            --require-hashes -r aws/scripts/locks/requirements-checkov.txt
+          echo "$RUNNER_TEMP/cfn-venv/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/checkov-venv/bin" >> "$GITHUB_PATH"
+
+      - name: cfn-lint
+        run: |
+          set -euo pipefail
+          cfn-lint --regions us-east-2 -- \
+            aws/cloudformation/templates/root.yaml aws/cloudformation/templates/nested/*.yaml
+
+      - name: SAM Validate (lint)
+        env:
+          AWS_DEFAULT_REGION: us-east-2
+          AWS_ACCESS_KEY_ID: dummy
+          AWS_SECRET_ACCESS_KEY: dummy
+        run: |
+          set -euo pipefail
+          for template in aws/cloudformation/templates/root.yaml aws/cloudformation/templates/nested/*.yaml; do
+            sam validate --lint --region us-east-2 --template-file "$template"
+          done
+
+      - name: Checkov
+        run: checkov -d aws/cloudformation/templates --framework cloudformation --compact --quiet
+
+      - name: Offline Build (packages and templates)
+        env:
+          COGNITO_USER_POOL_ID: us-east-2_example
+          COGNITO_APP_CLIENT_ID: exampleclientid
+        run: python aws/scripts/cfn_build.py --env dev
+
+      - name: SAM Build (built root template)
+        env:
+          AWS_DEFAULT_REGION: us-east-2
+          AWS_ACCESS_KEY_ID: dummy
+          AWS_SECRET_ACCESS_KEY: dummy
+        run: sam build --template-file aws/.build/templates/root.yaml --build-dir "$RUNNER_TEMP/sam-build"
+
+  scripts:
+    name: AWS deploy scripts (ruff, mypy, pytest)
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: aws/scripts
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            aws/scripts/requirements.txt
+            aws/scripts/requirements-dev.txt
+
+      - name: Install Dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Ruff (lint and format)
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Mypy (strict)
+        run: mypy .
+
+      - name: Pytest (coverage >= 85%)
+        run: pytest

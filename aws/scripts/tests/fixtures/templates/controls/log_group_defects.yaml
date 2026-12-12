@@ -1,0 +1,22 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  NoGroupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.handler
+  CmkGroupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.handler
+      LoggingConfig:
+        LogGroup: !Ref CmkLogGroup
+        LogFormat: JSON
+  CmkLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/example
+      KmsKeyId: !Ref Key
+  Key:
+    Type: AWS::KMS::Key
+    Properties: {}

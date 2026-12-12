@@ -1,0 +1,83 @@
+{
+  "description": "First create: everything is Add",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "SecurityStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ChangeSetId": "nested-SecurityStack"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "MessagingStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ChangeSetId": "nested-MessagingStack"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "DataStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ChangeSetId": "nested-DataStack"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-SecurityStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "SecurityStackResource",
+          "ResourceType": "AWS::SSM::Parameter"
+        }
+      }
+    ],
+    "nested-MessagingStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "MessagingStackResource",
+          "ResourceType": "AWS::SSM::Parameter"
+        }
+      }
+    ],
+    "nested-DataStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "DataStackResource",
+          "ResourceType": "AWS::SSM::Parameter"
+        }
+      }
+    ],
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "AppStackResource",
+          "ResourceType": "AWS::SSM::Parameter"
+        }
+      }
+    ]
+  }
+}

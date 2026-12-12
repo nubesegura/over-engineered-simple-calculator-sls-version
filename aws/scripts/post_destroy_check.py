@@ -5,7 +5,10 @@
 2. Kinds the tagging API does not return or that carry no tags: EventBridge Scheduler schedules, active ECS task
    definition families, IAM roles by naming convention, secrets (also those scheduled for deletion), KMS keys
    (also pending deletion) and log groups by naming convention.
-3. Known and expected residues are labelled, not hidden: KMS keys pending deletion, secrets scheduled for deletion.
+3. The root stack of the environment (name from the stack registry) must be gone, and the retained versions of the
+   base layer are listed.
+4. Known and expected residues are labelled, not hidden: retained base layer versions, KMS keys pending deletion,
+   secrets scheduled for deletion.
 
 Usage: python post_destroy_check.py --repo-name <repository> --env dev [--profile P] [--region us-east-2] [--context oecalc]
 Exit code 0 when nothing unexpected is left, 1 otherwise, 2 when a read fails. Only list and describe calls are made.
@@ -20,16 +23,16 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
+
+CLOUDFORMATION_ROOT = Path(__file__).resolve().parents[1] / "cloudformation"
+STACKS_FILE = CLOUDFORMATION_ROOT / "templates" / "stacks.json"
 
 
 def aws(args: list[str], profile: str | None, region: str) -> dict[str, Any]:
-    cmd = ["aws", *args, "--region", region, "--output", "json"] + (
-        ["--profile", profile] if profile else []
-    )
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=120, check=False
-    )
+    cmd = ["aws", *args, "--region", region, "--output", "json"] + (["--profile", profile] if profile else [])
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
     if result.returncode != 0:
         raise RuntimeError(
             f"aws {' '.join(args[:2])} failed: {re.sub(r'[0-9]{12}', '************', result.stderr.strip())[:200]}"
@@ -62,9 +65,7 @@ def is_stale(arn: str, profile: str | None, region: str) -> bool:
                 return arn not in _CACHE["active_td"]
             cluster = name.split("/")[0]
             if kind == "cluster":
-                found = aws(
-                    ["ecs", "describe-clusters", "--clusters", arn], profile, region
-                ).get("clusters", [])
+                found = aws(["ecs", "describe-clusters", "--clusters", arn], profile, region).get("clusters", [])
                 return not found or found[0]["status"] == "INACTIVE"
             if kind == "service":
                 found = aws(
@@ -138,12 +139,17 @@ def is_stale(arn: str, profile: str | None, region: str) -> bool:
                     region,
                 ).get("SecurityGroupRules")
     except RuntimeError as exc:
-        return (
-            "NotFound" in str(exc)
-            or "does not exist" in str(exc)
-            or "MISSING" in str(exc)
-        )
+        return "NotFound" in str(exc) or "does not exist" in str(exc) or "MISSING" in str(exc)
     return False
+
+
+def registry(env: str) -> tuple[str, str]:
+    """The root stack name and the base layer name of an environment, from the stack registry."""
+    stacks = json.loads(STACKS_FILE.read_text(encoding="utf-8"))
+    entry = stacks["environments"][env]
+    values = json.loads((CLOUDFORMATION_ROOT / entry["parameters"]).read_text(encoding="utf-8"))["Parameters"]
+    layer = f"lyr-{values['StrippedRegion']}-{values['Context']}-base-{env}"
+    return str(entry["rootStack"]), layer
 
 
 def short(arn: str) -> str:
@@ -153,15 +159,11 @@ def short(arn: str) -> str:
 
 def collect(
     a: argparse.Namespace,
-) -> tuple[
-    list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], list[str]
-]:
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], list[str]]:
     suffix = f"-{a.env}"
     left: list[tuple[str, str]] = []  # unexpected
     expected: list[tuple[str, str]] = []  # known residues
-    stale: list[
-        tuple[str, str]
-    ] = []  # listed by the tagging index but already gone or INACTIVE/STOPPED
+    stale: list[tuple[str, str]] = []  # listed by the tagging index but already gone or INACTIVE/STOPPED
     skipped: list[str] = []  # checks that could not run (missing permission)
 
     tagged = aws(
@@ -178,12 +180,8 @@ def collect(
     for item in tagged.get("ResourceTagMappingList", []):
         arn = item["ResourceARN"]
         if ":kms:" in arn and ":key/" in arn:
-            state = aws(["kms", "describe-key", "--key-id", arn], a.profile, a.region)[
-                "KeyMetadata"
-            ]["KeyState"]
-            (expected if state == "PendingDeletion" else left).append(
-                ("kms key", f"{short(arn)} ({state})")
-            )
+            state = aws(["kms", "describe-key", "--key-id", arn], a.profile, a.region)["KeyMetadata"]["KeyState"]
+            (expected if state == "PendingDeletion" else left).append(("kms key", f"{short(arn)} ({state})"))
         elif is_stale(arn, a.profile, a.region):
             stale.append(("stale tag index entry", short(arn)))
         else:
@@ -198,10 +196,28 @@ def collect(
             else:
                 raise
 
+    root_stack, base_layer = registry(a.env)
+
+    def root_stack_gone() -> None:
+        try:
+            stack = aws(["cloudformation", "describe-stacks", "--stack-name", root_stack], a.profile, a.region)[
+                "Stacks"
+            ][0]
+        except RuntimeError as exc:
+            if "does not exist" in str(exc):
+                return
+            raise
+        if stack["StackStatus"] != "DELETE_COMPLETE":
+            left.append(("cloudformation stack", f"{root_stack} ({stack['StackStatus']})"))
+
+    def layer_versions() -> None:
+        found = aws(["lambda", "list-layer-versions", "--layer-name", base_layer], a.profile, a.region)
+        expected.extend(
+            ("lambda layer version (retained)", short(v["LayerVersionArn"])) for v in found.get("LayerVersions", [])
+        )
+
     def schedules() -> None:
-        for s in aws(["scheduler", "list-schedules"], a.profile, a.region).get(
-            "Schedules", []
-        ):
+        for s in aws(["scheduler", "list-schedules"], a.profile, a.region).get("Schedules", []):
             if a.context in s["Name"] and s["Name"].endswith(suffix):
                 left.append(("scheduler schedule", s["Name"]))
 
@@ -211,11 +227,7 @@ def collect(
             a.profile,
             a.region,
         ).get("families", [])
-        left.extend(
-            ("ecs task definition (active)", f)
-            for f in fam
-            if a.context in f and f.endswith(suffix)
-        )
+        left.extend(("ecs task definition (active)", f) for f in fam if a.context in f and f.endswith(suffix))
 
     def iam_roles() -> None:
         for r in aws(["iam", "list-roles"], a.profile, a.region).get("Roles", []):
@@ -246,8 +258,7 @@ def collect(
                 (expected if s.get("DeletedDate") else left).append(
                     (
                         "secret",
-                        s["Name"]
-                        + (" (scheduled for deletion)" if s.get("DeletedDate") else ""),
+                        s["Name"] + (" (scheduled for deletion)" if s.get("DeletedDate") else ""),
                     )
                 )
 
@@ -273,6 +284,7 @@ def collect(
                     left.append(("log group", name))
 
     for name, fn in (
+        ("base layer versions", layer_versions),
         ("scheduler", schedules),
         ("ecs task definitions", task_definitions),
         ("iam roles", iam_roles),
@@ -280,6 +292,8 @@ def collect(
         ("log groups", log_groups),
     ):
         optional(name, fn)
+    # The proof that the stack is gone: an unreadable answer is never a clean destroy (no skip).
+    root_stack_gone()
     return left, expected, stale, skipped
 
 
@@ -314,8 +328,11 @@ def main() -> int:
         subprocess.TimeoutExpired,
         json.JSONDecodeError,
         KeyError,
+        OSError,
     ) as exc:
-        print(f"cannot complete the check: {exc}")
+        # Only a RuntimeError from `aws()` carries a message written for the log; the others can show a path or a command.
+        detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+        print(f"cannot complete the check: {detail}")
         return 2
 
     print(f"Post-destroy check: repo-name={a.repo_name} env={a.env} (read-only)")

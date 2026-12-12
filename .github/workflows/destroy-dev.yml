@@ -1,12 +1,13 @@
 name: Destroy DEV
 
 # Manual teardown of the dev environment of this repository. The safety is inside the workflow:
-#   1. mode "plan" is the default: it only shows what would be destroyed, nothing is touched;
+#   1. mode "plan" is the default: it only lists what would be destroyed, nothing is touched;
 #   2. mode "destroy" needs the repository name typed in "confirm";
 #   3. it runs only from develop (the dev branch) with the dev GitHub environment and the dev AWS account;
 #   4. there is no destroy workflow for prod.
-# Terragrunt destroys the units in reverse dependency order. Teardown order across the repositories:
-# backends (ecs, sls), then the web page, then shared-resources (certificate and DNS of the API).
+# Teardown order across the repositories: backends (ecs, sls), then the web page, then shared-resources
+# (certificate and DNS of the API).
+# checkov:skip=CKV_GHA_7: the dispatch inputs (mode, confirm) are intentional and only choose the run mode; deviation GHA-DISPATCH-INPUTS, review by 2027-03-31
 on:
   workflow_dispatch:
     inputs:
@@ -24,11 +25,10 @@ on:
 
 permissions:
   id-token: write # Required for requesting the JWT for AWS OIDC
-  contents: read
+  contents: read # Required for actions/checkout
 
 env:
-  TERRAFORM_VERSION: "1.16.2"
-  TERRAGRUNT_VERSION: "1.1.5"
+  PYTHON_VERSION: "3.14"
 
 jobs:
   destroy:
@@ -36,24 +36,22 @@ jobs:
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 120
-    # Never run a destroy and a deployment against the same state at once (same group as deploy.yml).
+    # Never run a destroy and a deployment against the same environment at once (same group as deploy.yml).
     concurrency:
-      group: deploy-dev
+      group: iac-dev
       cancel-in-progress: false
-    defaults:
-      run:
-        working-directory: aws/terraform/environments/dev/us-east-2
     env:
-      # Read by env.hcl.
-      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
-      ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
-      COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
-      COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
-      TG_NON_INTERACTIVE: "true"
-      TF_CLI_ARGS_plan: "-no-color"
+      IAC_TOOL: ${{ vars.IAC_TOOL || 'cloudformation' }}
     steps:
+      - name: Reject an unsupported IaC selector
+        run: |
+          if [ "$IAC_TOOL" != "cloudformation" ]; then
+            echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
+            exit 1
+          fi
+
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate the request
         env:
@@ -71,73 +69,38 @@ jobs:
           fi
           echo "Mode: $MODE"
 
-      - name: Validate environment configuration
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          ROLE_ARN_SET: ${{ secrets.ROLE_ARN != '' }}
-          AWS_ACCOUNT_ID_SET: ${{ secrets.AWS_ACCOUNT_ID != '' }}
-        run: |
-          missing=0
-          [ -n "$AWS_REGION" ] || { echo "::error::Variable 'AWS_REGION' is not set in the 'dev' GitHub environment"; missing=1; }
-          for secret in ROLE_ARN AWS_ACCOUNT_ID; do
-            flag="${secret}_SET"
-            [ "${!flag}" = "true" ] || { echo "::error::Secret '$secret' is not set in the 'dev' GitHub environment"; missing=1; }
-          done
-          [ "$missing" -eq 0 ] || exit 1
-          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" ../env.hcl; then
-            echo "::error::AWS_REGION does not match aws_region in aws/terraform/environments/dev/env.hcl"
-            exit 1
-          fi
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          role-to-assume: ${{ secrets.ROLE_ARN }}
-          role-session-name: gha-destroy-dev-${{ github.run_id }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Runtime pins only; test and lint tools are not installed here.
+      - name: Install script dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/scripts-venv"
+          "$RUNNER_TEMP/scripts-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes -r aws/scripts/locks/requirements-runtime.txt
+          echo "$RUNNER_TEMP/scripts-venv/bin" >> "$GITHUB_PATH"
+
+      # Branch, configuration (names only), OIDC (one hour), account check and the read-only front checks
+      # (permissions boundary and old layout; shared with the deploy workflow).
+      - name: Front checks
+        uses: ./.github/actions/front-checks
+        with:
+          environment: dev
+          role-arn: ${{ secrets.ROLE_ARN }}
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-destroy-dev-${{ github.run_id }}
 
-      - name: Verify target AWS account
-        env:
-          EXPECTED_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
-        run: |
-          ACTUAL_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-          echo "::add-mask::$ACTUAL_ACCOUNT"
-          if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
-            echo "::error::The credentials do not point to the AWS account configured for the dev GitHub environment"
-            exit 1
-          fi
-
-      - name: Setup IaC Tooling
-        uses: ./.github/actions/setup-iac
-        with:
-          terraform-version: ${{ env.TERRAFORM_VERSION }}
-          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
-
-      - name: Plan the destruction
-        run: |
-          set -o pipefail
-          terragrunt run --all -- plan -destroy -lock-timeout=300s 2>&1 | tee "$RUNNER_TEMP/destroy-plan.txt"
-
-      - name: Summary of what would be destroyed
+      # Mode plan only lists the stacks; mode destroy deletes the dev root stack and its nested stacks.
+      - name: Plan or destroy
         env:
           MODE: ${{ inputs.mode }}
         run: |
-          {
-            echo "### Destroy DEV (mode: $MODE)"
-            echo ""
-            echo "Plan lines per unit:"
-            grep -E "Plan: [0-9]+ to add" "$RUNNER_TEMP/destroy-plan.txt" | sed -E 's/^[0-9:. ]*(STDOUT|STDERR) //' || echo "(no resources in the state)"
-            echo ""
-            echo "Resources that will be destroyed (first 150):"
-            grep -E "# .* will be destroyed" "$RUNNER_TEMP/destroy-plan.txt" | sed -E 's/^[0-9:. ]*(STDOUT|STDERR) //' | head -150 || true
-          } >> "$GITHUB_STEP_SUMMARY"
+          python aws/scripts/cfn_deploy.py destroy --env dev --mode "$MODE"
           if [ "$MODE" != "destroy" ]; then
             echo "Nothing was destroyed. To destroy, run this workflow again with mode destroy and the repository name in confirm."
           fi
-
-      - name: Destroy
-        if: ${{ inputs.mode == 'destroy' }}
-        run: terragrunt run --all -- destroy -auto-approve -lock-timeout=300s
 
       # Closing notice (destroy mode only, runs only when the destroy succeeded). The registration parameters of the
       # shared API edge were removed with this backend; the weighted record lives in shared-resources.
@@ -156,12 +119,11 @@ jobs:
       # tagging index, so it is retried; tombstones (INACTIVE ECS items, deleted NAT gateways) do not count.
       - name: Verify nothing is left behind
         if: ${{ inputs.mode == 'destroy' }}
-        working-directory: .
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
           set +e
-          python3 aws/scripts/post_destroy_check.py --repo-name "${GITHUB_REPOSITORY#*/}" --env dev --region "$AWS_REGION" --retries 4 --wait 60 | tee "$RUNNER_TEMP/post-destroy.txt"
+          python aws/scripts/post_destroy_check.py --repo-name "${GITHUB_REPOSITORY#*/}" --env dev --region "$AWS_REGION" --retries 4 --wait 60 | tee "$RUNNER_TEMP/post-destroy.txt"
           rc=${PIPESTATUS[0]}
           {
             echo "### Post-destroy check"

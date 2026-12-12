@@ -1,0 +1,53 @@
+{
+  "description": "Code change of one function",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcAddFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcAddFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcAddFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcAddFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      }
+    ]
+  }
+}

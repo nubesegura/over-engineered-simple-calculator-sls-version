@@ -1,0 +1,14 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  HistoryWriterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.handler
+      Environment:
+        Variables:
+          REPOSITORY_BACKEND: memory
+  HistoryReaderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.handler

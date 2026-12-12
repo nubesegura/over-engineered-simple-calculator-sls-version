@@ -1,6 +1,6 @@
 # ADR 0004: Two IaC implementations selected by IAC_TOOL
 
-Status: Accepted
+Status: Superseded by [ADR 0005](0005-cloudformation-only-root-and-nested-stacks.md)
 
 ## Context
 

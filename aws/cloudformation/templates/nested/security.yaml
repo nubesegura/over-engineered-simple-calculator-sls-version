@@ -1,0 +1,135 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Security layer: main customer managed key (CMK) and its alias.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment type
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  StrippedRegion:
+    Type: String
+    Description: Region without dashes, used in resource names (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  KmsDeletionWindowDays:
+    Type: Number
+    Description: Pending deletion window of the CMK in days (7 in dev, 30 in prod)
+    MinValue: 7
+    MaxValue: 30
+
+Resources:
+  MainKmsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: !Sub "Main CMK of ${Context} (${EnvironmentType})"
+      Enabled: true
+      EnableKeyRotation: true
+      PendingWindowInDays: !Ref KmsDeletionWindowDays
+      KeyPolicy:
+        Version: '2012-10-17'
+        Id: MainKeyPolicy
+        Statement:
+          # Administration: team key-admin actions (no kms:*). The account root
+          # principal keeps IAM delegation through the usage statement below.
+          - Sid: KeyAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action:
+              - "kms:Describe*"
+              - "kms:PutKeyPolicy"
+              - "kms:Create*"
+              - "kms:Update*"
+              - "kms:Enable*"
+              - "kms:RevokeGrant"
+              - "kms:List*"
+              - "kms:Disable*"
+              - "kms:Get*"
+              - "kms:Delete*"
+              - "kms:ScheduleKeyDeletion"
+              - "kms:CancelKeyDeletion"
+              - "kms:TagResource"
+              - "kms:UntagResource"
+              - "kms:RetireGrant"
+              - "kms:RotateKeyOnDemand"
+            Resource: "*"
+          # Usage: lets IAM policies of this account (workload roles) grant data-plane use,
+          # only when the call is made through the services that use this key in the
+          # Region (SQS queues, the SNS topic, the DynamoDB table). No principal of this
+          # account calls KMS directly: Lambda environment variables use the AWS managed
+          # key, and no SSM SecureString or log group uses this key.
+          - Sid: KeyUsageByAccountPrincipals
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action:
+              - "kms:Encrypt"
+              - "kms:Decrypt"
+              - "kms:ReEncrypt*"
+              - "kms:GenerateDataKey*"
+              - "kms:DescribeKey"
+            Resource: "*"
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  - !Sub "sqs.${AWS::Region}.amazonaws.com"
+                  - !Sub "sns.${AWS::Region}.amazonaws.com"
+                  - !Sub "dynamodb.${AWS::Region}.amazonaws.com"
+          # Grants (DynamoDB creates one for the table) only for AWS services. Kept apart
+          # because kms:GrantIsForAWSResource exists only in CreateGrant requests.
+          - Sid: KeyGrantsForAwsResources
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:CreateGrant"
+            Resource: "*"
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  - !Sub "sqs.${AWS::Region}.amazonaws.com"
+                  - !Sub "sns.${AWS::Region}.amazonaws.com"
+                  - !Sub "dynamodb.${AWS::Region}.amazonaws.com"
+              Bool:
+                "kms:GrantIsForAWSResource": "true"
+          # Service producers writing to the encrypted queues and topic: EventBridge
+          # rules and CloudWatch alarms. No logs, sns or sqs principal (no log group
+          # uses this key; the queues and the topic are read by IAM principals).
+          - Sid: AwsServiceProducers
+            Effect: Allow
+            Principal:
+              Service:
+                - "events.amazonaws.com"
+                - "cloudwatch.amazonaws.com"
+            Action:
+              - "kms:Decrypt"
+              - "kms:GenerateDataKey*"
+            Resource: "*"
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref "AWS::AccountId"
+
+  MainKmsKeyAlias:
+    Type: AWS::KMS::Alias
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AliasName: !Sub "alias/kms-${StrippedRegion}-${Context}-${EnvironmentType}"
+      TargetKeyId: !Ref MainKmsKey
+
+Outputs:
+  KmsKeyId:
+    Description: Main CMK id
+    Value: !Ref MainKmsKey
+
+  KmsKeyArn:
+    Description: Main CMK ARN
+    Value: !GetAtt MainKmsKey.Arn
