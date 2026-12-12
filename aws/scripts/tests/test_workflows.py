@@ -14,7 +14,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github" / "workflows"
-SECURITY_SCAN_SHA256 = "f0af9a8c2e28d2b95386d83eab98983656f98a864ef94bd648ab7985d8ceb6a8"
+SECURITY_SCAN_SHA256 = "4f55a73c00d7b20f92e00b9f193452accb7a535f42798a8ab3eb344a11f35632"
 FORBIDDEN_WORDS = re.compile(r"terraform|terragrunt|route53_zone_id|milestone|\bspec\b", re.IGNORECASE)
 PINNED_ACTION = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 GATE = "github.event_name == 'workflow_dispatch'"
