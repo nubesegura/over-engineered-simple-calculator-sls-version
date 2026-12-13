@@ -302,9 +302,25 @@ class TestCallers:
         assert "vars.DEPLOY_ON_PUSH == 'true'" in condition
 
     @pytest.mark.parametrize("name", ["deploy-dev.yml", "deploy-prod.yml"])
-    def test_deploy_receives_the_environment_secrets(self, name: str) -> None:
-        # Without inherit the reusable deploy.yml sees ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL as empty.
-        assert load(name)["jobs"]["deploy"]["secrets"] == "inherit"
+    def test_deploy_receives_the_environment_secrets_by_name(self, name: str) -> None:
+        # An environment secret the caller does not pass resolves to an empty string in the called workflow (no error),
+        # so each one is passed by name; `secrets: inherit` would also hand over the repository scan tokens.
+        assert load(name)["jobs"]["deploy"]["secrets"] == {
+            "ROLE_ARN": "${{ secrets.ROLE_ARN }}",
+            "AWS_ACCOUNT_ID": "${{ secrets.AWS_ACCOUNT_ID }}",
+            "SUPPORT_EMAIL": "${{ secrets.SUPPORT_EMAIL }}",
+        }
+        text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        assert not re.search(r"^\s*secrets:\s*inherit", text, re.MULTILINE)
+
+    def test_deploy_declares_the_secrets_it_reads(self) -> None:
+        declared = load("deploy.yml")[True]["workflow_call"]["secrets"]
+        assert declared["ROLE_ARN"]["required"] is True
+        assert declared["AWS_ACCOUNT_ID"]["required"] is True
+        assert declared["SUPPORT_EMAIL"]["required"] is False
+        text = (WORKFLOWS / "deploy.yml").read_text(encoding="utf-8")
+        used = set(re.findall(r"secrets(?:\.|\[')([A-Za-z0-9_]+)", text))
+        assert used == set(declared)
 
     def test_ci_called_from_a_dispatch_does_not_skip_its_jobs(self) -> None:
         for job_name, job in load("ci.yml")["jobs"].items():
