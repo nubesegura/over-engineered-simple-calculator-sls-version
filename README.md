@@ -49,7 +49,7 @@ The workflows follow gitflow: a push to `develop` deploys `dev` and to `main` de
 | `SUPPORT_EMAIL` | Secret | Recipient of the alarms and internal error alerts |
 | `IAC_TOOL` | Variable (optional) | Defaults to `cloudformation`, the only deploy tool; any other value stops the workflow before any AWS call |
 
-Repository-level variables: `DEPLOY_ON_PUSH` (`true` to deploy on push) and `RUN_CI_ON_GITHUB` (`false` skips the CI jobs started by pushes and pull requests; see [docs/technical.md](docs/technical.md)). `PROD_NESTED_POLICY_REHEARSAL` is a variable of the `prod` environment only. The DNS records of the API host name belong to the shared-resources repository, so no hosted zone value is needed here.
+Repository-level variables: `DEPLOY_ON_PUSH` (`true` to deploy on push) `RUN_CI_ON_GITHUB` (`false` skips the CI jobs started by pushes and pull requests; see [docs/technical.md](docs/technical.md)) and `SKIP_SNYK` (`false` turns on the Snyk job of the security scan; unset skips it). `PROD_NESTED_POLICY_REHEARSAL` is a variable of the `prod` environment only. The DNS records of the API host name belong to the shared-resources repository, so no hosted zone value is needed here.
 
 The user pool is not created in this repository. Both Cognito values come from the **webpage repository** deployment: copy them from the summary of that deployment into the same GitHub environment (`dev` or `prod`) here. There is no region variable: the pool must live in the same region and account as this API.
 
