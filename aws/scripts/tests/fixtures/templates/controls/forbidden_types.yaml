@@ -1,0 +1,22 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  Acl:
+    Type: AWS::WAFv2::WebACL
+    Properties: {}
+  Vault:
+    Type: AWS::Backup::BackupVault
+    Properties: {}
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    Properties: {}
+  Association:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties: {}

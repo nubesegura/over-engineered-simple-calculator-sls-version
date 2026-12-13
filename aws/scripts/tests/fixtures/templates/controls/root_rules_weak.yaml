@@ -1,0 +1,34 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Parameters:
+  EnvironmentType:
+    Type: String
+  TableDeletionProtection:
+    Type: String
+  TablePointInTimeRecovery:
+    Type: String
+  WebAclArn:
+    Type: String
+    Default: ""
+  LogRetentionDays:
+    Type: Number
+  CorsAllowOrigin:
+    Type: String
+Rules:
+  ProdInvariants:
+    RuleCondition: !Equals [!Ref EnvironmentType, prod]
+    Assertions:
+      - Assert: !Equals [!Ref TableDeletionProtection, "true"]
+        AssertDescription: deletion protection
+      - Assert: !Contains [["1", "14", "90"], !Ref LogRetentionDays]
+        AssertDescription: retention list includes values below 90
+  DevInvariants:
+    RuleCondition: !Equals [!Ref EnvironmentType, dev]
+    Assertions:
+      - Assert: !Equals [!Ref TableDeletionProtection, "false"]
+        AssertDescription: dev can be destroyed
+Resources:
+  Placeholder:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Type: String
+      Value: x

@@ -6,11 +6,12 @@ Usage (from the repository root):
                                                              what the sources give
     python scripts/diagrams/architecture/build.py --out FILE write the page somewhere else
 
-Before writing, the data is checked against the real stack: every resource of
-aws/cloudformation/template.yaml must have one row in stacks.py (and no row may name a resource that
-does not exist), the stack names come from aws/cloudformation/samconfig.toml, the links drawn to
-other repositories must be found in the template, and the scenes must be consistent (nodes and edges
-of the scene, at most 14 visible nodes and 9 steps, known icons, no private data). Needs PyYAML.
+Before writing, the data is checked against the real stacks: every resource of the root template
+and of the nested templates listed in aws/cloudformation/templates/stacks.json must have one row in
+stacks.py (and no row may name a resource that does not exist), the root stack names come from
+stacks.json, the links drawn to other repositories must be found in the templates, and the scenes
+must be consistent (nodes and edges of the scene, at most 14 visible nodes and 9 steps, known
+icons, no private data). Needs PyYAML.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ import base64
 import json
 import re
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +33,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PAGE = REPO / "docs" / "architecture-scenarios.html"
 CFN_DIR = REPO / "aws" / "cloudformation"
-AS_OF = "2026-12-09"
+AS_OF = "2026-12-12"
 SOURCES = (
-    "aws/cloudformation/template.yaml, samconfig.toml and parameters/, aws/src (handlers and "
+    "aws/cloudformation/templates (root.yaml, nested/, stacks.json) and parameters/, "
+    "aws/src (handlers and "
     "calculator_core adapters), "
     ".github/workflows/deploy*.yml, docs/technical.md"
 )
@@ -70,6 +71,11 @@ ICON_BY_TYPE = {
     "AWS::ApiGateway::DomainName": "api-gateway-endpoint",
     "AWS::ApiGateway::BasePathMapping": "api-gateway-endpoint",
     "AWS::SSM::Parameter": "ssm-parameter-store",
+    "AWS::CloudFormation::Stack": "cfn-stack",
+    "AWS::CloudWatch::Alarm": "cloudwatch-alarm",
+    "AWS::Logs::LogGroup": "cloudwatch-logs",
+    "AWS::IAM::Role": "iam-role",
+    "AWS::WAFv2::WebACLAssociation": "waf",
 }
 GROUP_BY_SERVICE = {
     "KMS": "KMS",
@@ -80,6 +86,11 @@ GROUP_BY_SERVICE = {
     "Serverless": "Lambda and API Gateway (SAM)",
     "ApiGateway": "API Gateway",
     "SSM": "Systems Manager",
+    "CloudFormation": "CloudFormation (nested stacks)",
+    "CloudWatch": "CloudWatch alarms",
+    "Logs": "CloudWatch Logs",
+    "IAM": "IAM",
+    "WAFv2": "WAF",
 }
 NAME_KEYS = (
     "Name",
@@ -114,17 +125,31 @@ def _tag(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
 CfnLoader.add_multi_constructor("!", _tag)
 
 
-def read_stack(repo: Path) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
-    """Parsed template, stack name per environment (samconfig.toml) and the naming values of the dev
-    parameters."""
+def template_files(repo: Path) -> list[Path]:
+    """The root template and the nested templates of the stack registry, in deploy order."""
     cfn = repo / "aws" / "cloudformation"
-    template = yaml.load((cfn / "template.yaml").read_text(encoding="utf-8"), Loader=CfnLoader)  # noqa: S506 - safe
-    config = tomllib.loads((cfn / "samconfig.toml").read_text(encoding="utf-8"))
-    names = {env: config[env]["deploy"]["parameters"]["stack_name"] for env in ("dev", "prod")}
+    registry = json.loads((cfn / "templates" / "stacks.json").read_text(encoding="utf-8"))
+    root = registry["environments"]["dev"]["template"]
+    return [cfn / root, *(cfn / n["template"] for n in registry["nestedStacks"])]
+
+
+def read_stack(repo: Path) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
+    """Resources of the root and nested templates (one merged template), root stack name per
+    environment (stacks.json) and the naming values of the dev parameters."""
+    cfn = repo / "aws" / "cloudformation"
+    resources: dict[str, Any] = {}
+    for f in template_files(repo):
+        part = yaml.load(f.read_text(encoding="utf-8"), Loader=CfnLoader)  # noqa: S506 - safe
+        for logical, body in (part.get("Resources") or {}).items():
+            if logical in resources:
+                raise ValueError(f"{logical} is defined in more than one template")
+            resources[logical] = {**body, "_file": f.relative_to(cfn).as_posix()}
+    registry = json.loads((cfn / "templates" / "stacks.json").read_text(encoding="utf-8"))
+    names = {env: registry["environments"][env]["rootStack"] for env in ("dev", "prod")}
     params = json.loads((cfn / "parameters" / "dev-us-east-2.json").read_text(encoding="utf-8"))
-    p = {x["ParameterKey"]: x["ParameterValue"] for x in params}
+    p = params["Parameters"]
     values = {"StrippedRegion": p["StrippedRegion"], "Context": p["Context"]}
-    return template, names, values
+    return {"Resources": resources}, names, values
 
 
 def resource_name(props: dict[str, Any], stack: str, values: dict[str, str]) -> str:
@@ -155,7 +180,7 @@ def build_stacks(
     """Nodes, edges and the scene of the Stacks tab, and the STACKS table."""
     stack = names["dev"].removesuffix("-dev") + "-<env>"
     if names["prod"] != stack.replace("<env>", "prod"):
-        err.append(f"samconfig.toml: stack names do not follow one pattern: {names}")
+        err.append(f"stacks.json: root stack names do not follow one pattern: {names}")
     res: dict[str, Any] = template.get("Resources", {})
     nid = f"s_{STACK['id']}"
     nodes: dict[str, Any] = {
@@ -164,9 +189,10 @@ def build_stacks(
             "kind": "ops",
             "icon": "cfn-stack",
             "title": STACK["title"],
-            "sub": stack.removesuffix("-<env>"),
+            "sub": "root and nested",
             "detail": f"{names['dev']} in dev, {names['prod']} in prod.\n{STACK['desc']}\n"
-            f"Template: aws/cloudformation/template.yaml ({len(res)} resources).",
+            f"Templates: aws/cloudformation/templates/root.yaml and nested/ "
+            f"({len(res)} resources).",
             "badge": "SAM",
             "bk": "info",
             "scene": "stacks",
@@ -176,12 +202,12 @@ def build_stacks(
         kind = "ops" if o.get("zone") == "aws" else "client"
         nodes[oid] = {**o["slot"], "kind": kind, "icon": "cfn-stack", "scene": "stacks"}
         nodes[oid].update({k: o[k] for k in ("title", "sub", "detail")})
-    text = (CFN_DIR / "template.yaml").read_text(encoding="utf-8")
+    text = "\n".join(f.read_text(encoding="utf-8") for f in template_files(CFN_DIR.parents[1]))
     edges: dict[str, Any] = {}
     for eid, link in LINKS.items():
         if link["check"] and link["check"] not in text:
             err.append(
-                f"stacks.py LINKS[{eid}]: '{link['check']}' is not in template.yaml; the link no "
+                f"stacks.py LINKS[{eid}]: '{link['check']}' is not in the templates; the link no "
                 "longer exists"
             )
         edges[eid] = {k: v for k, v in link.items() if k != "check"} | {
@@ -218,9 +244,9 @@ def build_stacks(
 
     missing, extra = sorted(set(res) - set(RESOURCES)), sorted(set(RESOURCES) - set(res))
     if missing:
-        err.append(f"stacks.py RESOURCES lacks {missing}: describe every resource of template.yaml")
+        err.append(f"stacks.py RESOURCES lacks {missing}: describe every resource of the templates")
     if extra:
-        err.append(f"stacks.py RESOURCES names resources that are not in template.yaml: {extra}")
+        err.append(f"stacks.py RESOURCES names resources that are not in the templates: {extra}")
     rows: list[dict[str, Any]] = []
     for logical, body in res.items():
         if logical not in RESOURCES:
@@ -237,7 +263,9 @@ def build_stacks(
             "icon": icon,
             "logical": logical,
             "type": rtype,
-            "desc": desc + (f" Condition: {cond}." if cond else ""),
+            "desc": desc
+            + (f" Condition: {cond}." if cond else "")
+            + f" Template: {body['_file']}.",
         }
         name = resource_name(body.get("Properties", {}) or {}, stack, values)
         if name:
@@ -386,7 +414,7 @@ def render(repo: Path) -> tuple[bytes, list[str], str]:
     err: list[str] = []
     template, names, values = read_stack(repo)
     s_nodes, s_edges, s_scene, table = build_stacks(template, names, values, err)
-    count = f"{len(template.get('Resources', {}))} resources in the template"
+    count = f"{len(template.get('Resources', {}))} resources in the templates"
     if count not in NODES["p_stack"]["detail"]:
         err.append(f"scenes.py p_stack: the detail must say '{count}'")
     strip = ("scene", "pos")
@@ -463,7 +491,7 @@ def render(repo: Path) -> tuple[bytes, list[str], str]:
     )
     note = (
         "// Generated by scripts/diagrams/architecture/build.py"
-        " from scenes.py, stacks.py and the template.\n"
+        " from scenes.py, stacks.py and the templates.\n"
     )
     html = head + note + data + "\n" + engine[end:]
     summary = (

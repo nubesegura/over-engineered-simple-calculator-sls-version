@@ -1,0 +1,28 @@
+{
+  "description": "Conditional replacement in SecurityStack",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SecurityStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-SecurityStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-SecurityStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "MainKmsKey",
+          "ResourceType": "AWS::KMS::Key",
+          "Replacement": "Conditional"
+        }
+      }
+    ]
+  }
+}

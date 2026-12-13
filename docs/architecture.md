@@ -1,6 +1,6 @@
 # Architecture
 
-Serverless backend of the calculator, one of several interchangeable backends behind the same API host name (traffic weights live in the shared-resources repository): API Gateway REST API, Lambda functions, DynamoDB, EventBridge, SQS and SNS, defined with Terraform modules and deployed per environment with Terragrunt. The API is protected by a Cognito user pool authorizer. This document is the overview and the resource inventory. Behavior is described in [functional.md](functional.md), operation and configuration in [technical.md](technical.md), decisions in [adr/](adr/).
+Serverless backend of the calculator, one of several interchangeable backends behind the same API host name (traffic weights live in the shared-resources repository): API Gateway REST API, Lambda functions, DynamoDB, EventBridge, SQS and SNS, defined as CloudFormation templates (one root stack with four nested stacks) and deployed per environment by a reviewed change set. The API is protected by a Cognito user pool authorizer. This document is the overview and the resource inventory. Behavior is described in [functional.md](functional.md), operation and configuration in [technical.md](technical.md), decisions in [adr/](adr/).
 
 ## Context and flows
 
@@ -9,7 +9,7 @@ flowchart LR
     page([Webpage on CloudFront<br/>other repository]) -->|"Authorization: ID token"| apigw
     cognito[(Cognito user pool<br/>owned by the webpage repository)] -.->|"token validation"| apigw
     subgraph acct["One AWS account per environment, us-east-2"]
-        waf["WAF web ACL (prod only)"] --> apigw["API Gateway REST<br/>stage dev | prod<br/>/api/v1 and /api/sls/v1"]
+        waf["Regional web ACL (prod, when published by the add-ons)"] -.-> apigw["API Gateway REST<br/>stage dev | prod<br/>/api/v1 and /api/sls/v1"]
         apigw --> calc["Lambda calc-add / sub / mul / div"]
         apigw --> reader["Lambda history-reader"]
         calc -.->|CalculationPerformed| evb>"EventBridge bus + archive"]
@@ -38,8 +38,22 @@ flowchart LR
 ## Security boundaries
 
 - Every API method except the CORS preflight (`OPTIONS`) requires a Cognito ID token. API Gateway validates it against one user pool (variable `COGNITO_USER_POOL_ID`); `calc-*` and `history-reader` also check that `token_use` is `id` and `aud` equals `COGNITO_APP_CLIENT_ID`. The pool and app client belong to the webpage repository; this repository only receives their identifiers.
-- Each environment is deployed to its own AWS account by the GitHub environment of the branch (`develop` deploys dev, `main` deploys prod; on push only when the repository variable `DEPLOY_ON_PUSH` is `true`). Prod has a WAF web ACL on the stage; dev does not.
-- There is no VPC. Data stores and queues are encrypted with one customer managed KMS key per environment. Lambda roles list only the actions and ARNs each function needs.
+- Each environment is deployed to its own AWS account by the GitHub environment of the branch (`develop` deploys dev, `main` deploys prod; on push only when the repository variable `DEPLOY_ON_PUSH` is `true`). Prod associates a regional web ACL to the stage when the add-ons publish one (its SSM name is in `stacks.json`); dev never does.
+- There is no VPC. The table, queues and topic are encrypted with one customer managed KMS key per environment. Each Lambda has its own execution role with the account permissions boundary and an inline policy that lists only the actions and ARNs that function needs.
+- Prod change protection: a change set guard, a root stack policy, nested stack policies on the history table and the key, termination protection and parameter rules (see [technical.md](technical.md)).
+
+## Stacks
+
+One root stack per environment, `stk-useast2-oecalc-sls-<env>`, holds only four nested stacks. Values between them pass as parameters set in the root template (no exports). Deploy order and content:
+
+| Nested stack (logical id) | Template | Content |
+|---|---|---|
+| `SecurityStack` | `templates/nested/security.yaml` | KMS key and alias |
+| `MessagingStack` | `templates/nested/messaging.yaml` | Event bus, bus policy, archive, error topic, queues, rules, DLQ alarms |
+| `DataStack` | `templates/nested/data.yaml` | History table and its throttle alarms |
+| `AppStack` | `templates/nested/app.yaml` | Layer, API, custom domain, functions and their roles, log groups, alarms, published target parameters |
+
+The root outputs are `ApiBaseUrl`, `ApiRegionalDomainName`, `ApiId`, `EventBusArn`, `InternalErrorsTopicArn`, `HistoryTableArn` and `KmsKeyArn`; the scripts read only the first two. Provided by other repositories and only consumed here: the permissions boundary, the deploy role, the artifacts bucket, the API certificate and host name records, the Cognito pool, the API Gateway account role and the regional web ACL.
 
 ## Environments
 
@@ -49,52 +63,49 @@ flowchart LR
 | API custom domain | `api.over-engineered-simple-calculator.dev.nube-segura.com` | `api.over-engineered-simple-calculator.nube-segura.com` |
 | CORS allowed origin | `*` | `https://over-engineered-simple-calculator.nube-segura.com` |
 | Stage throttling (rate / burst) | 20 / 40 | 50 / 100 |
-| WAF web ACL | no | yes |
+| Web ACL association | no | when a regional web ACL is published |
 | X-Ray tracing | off | on (Lambdas and stage) |
 | Log retention | 14 days | 90 days |
 | EventBridge archive retention | 14 days | 30 days |
 | KMS deletion window | 7 days | 30 days |
-| DynamoDB point-in-time recovery, deletion protection, AWS Backup, Contributor Insights | off | on |
+| DynamoDB point-in-time recovery, deletion protection, Contributor Insights | off | on |
+| Stack policies, termination protection | none (dev stays destroyable) | root, `DataStack`, `SecurityStack`; termination protection |
+| Alarms | 19 | 20 (adds the API 4XX alarm) |
 
-The values live in `aws/terraform/environments/dev/env.hcl` and `aws/terraform/environments/prod/env.hcl` (with regional settings in `<region>/region.hcl`); units and `aws/terraform/environments/common/` are identical for both. For Azure, configuration resides under `azure/terraform/environments/`.
+The values live in `aws/cloudformation/parameters/dev-us-east-2.json` and `prod-us-east-2.json`; the templates are identical for both environments, and the stack rules `ProdInvariants` and `DevInvariants` in `root.yaml` reject a parameter set that breaks the table above. The Terraform tree under `aws/terraform/` is validated offline and does not deploy this backend. For Azure, configuration resides under `azure/terraform/environments/`.
 
 ## Resource inventory
 
-Naming convention (from `aws/terraform/environments/root.hcl` and the modules): `<acronym>-<region code>-oecalc[-<descriptor>]-<env>`, where the region code is the region without dashes (`useast2`) and `<env>` is `dev` or `prod`. Examples below show the pattern with `<env>`. Account-dependent names use placeholders.
+Naming convention (from the templates): `<acronym>-<region code>-oecalc[-<descriptor>]-<env>`, where the region code is the region without dashes (`useast2`) and `<env>` is `dev` or `prod`. Examples show the pattern with `<env>`. Account-dependent names use placeholders. The stacks carry the five mandatory tags (`team-owner`, `project-name`, `app-name`, `repo-name`, `env-type`) taken from the parameter file of the environment.
 
-| Resource | IaC type | Name (pattern) | Purpose | Environments / dev vs prod |
-|----------|----------|----------------|---------|----------------------------|
-| Cognito authorizer | `securitySchemes.cognito` inside the OpenAPI `body` of `aws_api_gateway_rest_api` (type `cognito_user_pools`, header `Authorization`) | scheme `cognito` | Rejects missing, expired or foreign tokens with 401 | dev, prod |
-| REST API | `aws_api_gateway_rest_api` | `apig-useast2-oecalc-<env>` | Routes `POST add/sub/mul/div` and `GET history` under every prefix of `base_paths` (`/api/sls/v1` and `/api/v1`), body validation, gateway responses | dev, prod |
-| API deployment and stage | `aws_api_gateway_deployment`, `aws_api_gateway_stage` | stage `<env>` | Publishes the API; access logs; X-Ray | dev, prod; X-Ray prod only |
-| Method settings | `aws_api_gateway_method_settings` | `*/*` | Metrics, error-level execution logs, throttling | dev 20/40, prod 50/100 |
-| API access log group | `aws_cloudwatch_log_group` | `/aws/apigateway/apig-useast2-oecalc-<env>/access` | Access logs (include the token `sub`) | dev 14 d, prod 90 d |
-| API Gateway CloudWatch role | `aws_iam_role`, `aws_iam_role_policy_attachment`, `aws_api_gateway_account` | `role-useast2-oecalc-apigw-cloudwatch-<env>` | Lets API Gateway write logs (one setting per account and region) | dev, prod (each has its own account) |
-| Lambda invoke permissions | `aws_lambda_permission` (10: 5 routes per path prefix) | statements `AllowAPIGatewayInvoke` and `AllowAPIGatewayInvoke-p1` | API Gateway may invoke each `live` alias for its own method and path | dev, prod |
-| 5XX alarm | `aws_cloudwatch_metric_alarm` | `alrm-useast2-oecalc-api-5xx-<env>` | API 5XX responses -> SNS | dev, prod |
-| Custom domain | `aws_api_gateway_domain_name`, `aws_api_gateway_base_path_mapping` | domain from `api_domain_name` | Only way to reach the API; TLS 1.2; uses the shared certificate read from SSM | dev and prod, different domains (see Environments) |
-| Published target | `aws_ssm_parameter` (2, standard) | `/oecalc/<env>/api-backends/sls/dns-name`, `/oecalc/<env>/api-backends/sls/hosted-zone-id` | Regional domain name and hosted zone ID of the custom domain, read by the shared-resources repository for its weighted record | dev, prod |
-| Shared certificate ARN (read only) | `data.aws_ssm_parameter` | `/oecalc/<env>/api-certificate-arn` | Certificate owned by the shared-resources repository; the plan fails with a clear message if it is missing or not a regional ACM ARN | dev, prod |
-| WAF web ACL, association, log group, logging | `aws_wafv2_web_acl`, `_web_acl_association`, `aws_cloudwatch_log_group`, `_web_acl_logging_configuration` | `waf-useast2-oecalc-api-<env>`; log group `aws-waf-logs-useast2-oecalc-api-<env>` | AWS managed rules (IP reputation, common, known bad inputs) and a per-IP rate limit (1000 per 5 minutes) | **prod only** |
-| Lambda functions (6) | `aws_lambda_function` (python3.14, arm64, 256 MB) | `fnc-useast2-oecalc-<service>-<env>` with service in `calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `history-reader`, `history-writer` | Business logic | dev, prod; X-Ray prod only; `COGNITO_APP_CLIENT_ID` is set on `calc-add`, `calc-sub`, `calc-mul`, `calc-div` and `history-reader` (not on `history-writer`) |
-| Lambda aliases (6) | `aws_lambda_alias` | `live` | Stable target for API Gateway and SQS | dev, prod |
-| Lambda execution roles (6) | `aws_iam_role`, `aws_iam_role_policy`, managed policy attachments | `role-useast2-oecalc-<service>-<env>` | Least-privilege execution role. | dev, prod |
-| Lambda log groups (6) | `aws_cloudwatch_log_group` | `/aws/lambda/fnc-useast2-oecalc-<service>-<env>` | Logs, KMS-encrypted | dev 14 d, prod 90 d |
-| Lambda alarms (12) | `aws_cloudwatch_metric_alarm` | `alrm-useast2-oecalc-<service>-errors-<env>`, `...-throttles-<env>` | Errors and throttles -> SNS | dev, prod |
-| SQS event source mapping | `aws_lambda_event_source_mapping` | on `history-writer` | Batch 10, max concurrency 5, partial batch failures | dev, prod |
-| Lambda layer | `aws_lambda_layer_version` | `lyr-useast2-oecalc-base-<env>` | Pinned third-party dependencies | dev, prod |
-| KMS key and alias | `aws_kms_key`, `aws_kms_alias` | `alias/kms-useast2-oecalc-<env>` | Encryption of table, queues, topic and log groups | dev 7-day, prod 30-day deletion window |
-| Event bus, archive | `aws_cloudwatch_event_bus`, `aws_cloudwatch_event_archive` (+ bus policy) | `evb-useast2-oecalc-<env>`, `evba-useast2-oecalc-<env>` | Async events | archive dev 14 d, prod 30 d |
-| Internal-error rule and target | `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target` | `evr-useast2-oecalc-internal-errors-<env>` | `InternalErrorOccurred` -> SNS | dev, prod |
-| Error topic, policy, email subscription | `aws_sns_topic`, `_topic_policy`, `_topic_subscription` | `sns-useast2-oecalc-internal-errors-<env>` | Alert delivery by email (`SUPPORT_EMAIL`) | dev, prod |
-| Alert DLQ and alarm | `aws_sqs_queue`, `_queue_policy`, `aws_cloudwatch_metric_alarm` | `sqs-useast2-oecalc-alerts-dlq-<env>`, `alrm-useast2-oecalc-alerts-dlq-not-empty-<env>` | Failed alert deliveries | dev, prod |
-| History queue, DLQ, redrive policy | `aws_sqs_queue` (2), `aws_sqs_queue_redrive_allow_policy`, `_queue_policy` | `sqs-useast2-oecalc-history-<env>`, `sqs-useast2-oecalc-history-dlq-<env>` | Buffer between EventBridge and `history-writer` | dev, prod |
-| History subscription rule, target, DLQ alarm | `aws_cloudwatch_event_rule`, `_event_target`, `aws_cloudwatch_metric_alarm` | `evr-useast2-oecalc-history-subscription-<env>`, `alrm-useast2-oecalc-history-dlq-not-empty-<env>` | `CalculationPerformed` -> queue | dev, prod |
-| History table | `aws_dynamodb_table` (on-demand, GSI `by-occurred-at`) | `tb-useast2-oecalc-history-<env>` | Calculation history | PITR, deletion protection prod only |
-| Table alarms | `aws_cloudwatch_metric_alarm` | `alrm-useast2-oecalc-history-<key>-throttles-<env>` | Read and write throttles (table and index) | dev, prod |
-| Contributor Insights | `aws_dynamodb_contributor_insights` | on table and index | Hot-key analysis | prod only |
-| Backup vault, plan, selection, role | `aws_backup_vault`, `_backup_plan`, `_backup_selection`, `aws_iam_role` (+ policies) | `bkv-useast2-oecalc-history-<env>`, `bkp-useast2-oecalc-history-<env>`, `role-useast2-oecalc-history-backup-<env>` | Daily backup at 05:00 UTC | prod only |
-| Terraform state bucket | created by Terragrunt (`remote_state`) | `bckt-useast2-tf-state-<env>-<account-id>` | Remote state, native locking | one per environment account |
+| Stack | Resource (logical id) | CloudFormation type | Name (pattern) | Purpose | dev vs prod |
+|-------|-----------------------|---------------------|----------------|---------|-------------|
+| root | `SecurityStack`, `MessagingStack`, `DataStack`, `AppStack` | `AWS::CloudFormation::Stack` | generated from `stk-useast2-oecalc-sls-<env>` | Nested stacks | dev, prod |
+| security | `MainKmsKey`, `MainKmsKeyAlias` | `AWS::KMS::Key`, `AWS::KMS::Alias` | `alias/kms-useast2-oecalc-<env>` | Encryption of the table, queues and topic; annual rotation; the key policy limits usage to this account and to the services that use the key | deletion window 7 d dev, 30 d prod |
+| messaging | `MainEventBus`, `MainEventBusPolicy`, `MainEventArchive` | `AWS::Events::EventBus`, `EventBusPolicy`, `Archive` | `evb-useast2-oecalc-<env>`, `evba-useast2-oecalc-<env>` | Async events; only this account puts events | archive 14 d dev, 30 d prod |
+| messaging | `InternalErrorsTopic`, `InternalErrorsTopicPolicy` (+ email subscription) | `AWS::SNS::Topic`, `TopicPolicy` | `sns-useast2-oecalc-internal-errors-<env>` | Alert delivery by email (`SUPPORT_EMAIL`); encrypted; TLS required | dev, prod |
+| messaging | `InternalErrorsRule` | `AWS::Events::Rule` | `evr-useast2-oecalc-internal-errors-<env>` | `InternalErrorOccurred` to the topic | dev, prod |
+| messaging | `AlertsDlq`, `AlertsDlqPolicy`, `AlertsDlqNotEmptyAlarm` | `AWS::SQS::Queue`, `QueuePolicy`, `AWS::CloudWatch::Alarm` | `sqs-useast2-oecalc-alerts-dlq-<env>`, `alrm-useast2-oecalc-alerts-dlq-not-empty-<env>` | Failed alert deliveries | dev, prod |
+| messaging | `HistoryQueue`, `HistoryQueuePolicy`, `HistoryDlq`, `HistoryDlqPolicy`, `HistoryDlqNotEmptyAlarm` | `AWS::SQS::Queue` (2), `QueuePolicy` (2), `AWS::CloudWatch::Alarm` | `sqs-useast2-oecalc-history-<env>`, `sqs-useast2-oecalc-history-dlq-<env>`, `alrm-useast2-oecalc-history-dlq-not-empty-<env>` | Buffer between EventBridge and `history-writer`; DLQ after 3 receives; encrypted; TLS required | dev, prod |
+| messaging | `CalculationPerformedRule` | `AWS::Events::Rule` | `evr-useast2-oecalc-calc-performed-<env>` | `CalculationPerformed` to the history queue, with retry and a DLQ for undeliverable events | dev, prod |
+| data | `HistoryTable` | `AWS::DynamoDB::Table` (on-demand, GSI `by-occurred-at`) | `tb-useast2-oecalc-history-<env>` | Calculation history; encrypted with the key | point-in-time recovery, deletion protection and Contributor Insights (table and index) in prod only |
+| data | 4 table alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-oecalc-history-{read,write,by-occurred-at-read,by-occurred-at-write}-throttles-<env>` | Throttles of the table and the index | dev, prod |
+| app | `BaseLayer` | `AWS::Serverless::LayerVersion` | `lyr-useast2-oecalc-base-<env>` | Pinned third-party dependencies; versions are retained | dev, prod |
+| app | Functions (6): `CalcAdd`, `CalcSub`, `CalcMul`, `CalcDiv`, `HistoryWriter`, `HistoryReader` | `AWS::Serverless::Function` (python3.14, arm64, 256 MB; timeouts 5 s and 10 s) | `fnc-useast2-oecalc-<service>-<env>` with service in `calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `history-writer`, `history-reader` | Business logic; `COGNITO_APP_CLIENT_ID` on `calc-*` and `history-reader`; a version and the `live` alias are published per change | X-Ray prod only |
+| app | Function roles (6) | `AWS::IAM::Role` with one inline policy | `iamr-useast2-oecalc-<service>-<env>`, policy `iamp-useast2-oecalc-<service>-<env>` | One least-privilege role per function with the account permissions boundary; no managed policy | dev, prod (X-Ray statement in prod only) |
+| app | Function log groups (6) | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-oecalc-<service>-<env>` | Logs | 14 d dev, 90 d prod |
+| app | Event source mapping | created by the SAM event of `HistoryWriter` | on the `history-writer` alias | Batch 10, max concurrency 5, partial batch failures | dev, prod |
+| app | `CalculatorApi` (+ deployment, stage `<env>`, Cognito authorizer, request validator and gateway responses) | `AWS::Serverless::Api` | `apig-useast2-oecalc-<env>` | Routes `POST add/sub/mul/div` and `GET history` under `/api/sls/v1` and `/api/v1`; body validation; the `execute-api` endpoint is disabled; access logs, error execution logs, metrics, throttling | X-Ray prod only; throttling 20/40 dev, 50/100 prod |
+| app | `ApiAccessLogGroup`, `ApiExecutionLogGroup` | `AWS::Logs::LogGroup` | `/aws/apigateway/apig-useast2-oecalc-<env>/access`, `API-Gateway-Execution-Logs_<api id>/<env>` | API logs (the access log records the token `sub`) | 14 d dev, 90 d prod |
+| app | `ApiCustomDomain`, `ApiBasePathMapping` | `AWS::ApiGateway::DomainName`, `BasePathMapping` | domain from `ApiDomainName` | Only way to reach the API; TLS 1.2; certificate read from SSM | dev and prod, different domains |
+| app | `TargetDnsNameParameter`, `TargetHostedZoneIdParameter` | `AWS::SSM::Parameter` | `/oecalc/<env>/api-backends/sls/dns-name`, `/oecalc/<env>/api-backends/sls/hosted-zone-id` | Regional domain name and hosted zone ID read by the shared-resources repository for its weighted record | dev, prod |
+| app | `ApiWebAclAssociation` | `AWS::WAFv2::WebACLAssociation` | association to the regional web ACL of the add-ons | Associates the prod stage when `WebAclArn` is set | prod, optional |
+| app | Lambda alarms (12), `Api5xxAlarm` | `AWS::CloudWatch::Alarm` | `alrm-useast2-oecalc-<service>-errors-<env>`, `...-throttles-<env>`, `alrm-useast2-oecalc-api-5xx-<env>` | Errors, throttles and API 5XX to the topic | dev, prod |
+| app | `Api4xxAlarm` | `AWS::CloudWatch::Alarm` | `alrm-useast2-oecalc-api-4xx-prod` | API 4XX responses above 300 in 5 minutes | prod only |
+| - (not a resource) | Stack policies | `templates/stack-policy-root-prod.json`, `-data-prod.json`, `-security-prod.json` | - | Deny replacement and deletion of the four nested stacks, of `HistoryTable` and of the key and its alias | prod only |
+| - (outside the stacks) | Packaged templates and code | objects in the add-ons artifacts bucket | prefix `over-engineered-simple-calculator-sls-version/<env>/` | Source of the nested stacks | dev, prod |
+
+Not created by this repository: web ACL, WAF logging, AWS Backup, the API Gateway account role, the permissions boundary, the deploy role, the artifacts bucket, the certificate and DNS records, the Cognito pool. Alarms per environment: 19 in dev and 20 in prod. Resources fixed by `RoleName`, `FunctionName`, `TableName`, `QueueName` and similar properties cannot be renamed without replacement, which the change set guard refuses.
 
 ## Architecture Diagrams
 

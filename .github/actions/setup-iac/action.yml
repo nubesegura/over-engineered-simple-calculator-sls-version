@@ -1,5 +1,5 @@
 name: Set up IaC tooling
-description: Installs the pinned Terraform and Terragrunt versions (Terragrunt checksum-verified).
+description: Installs the pinned Terraform and Terragrunt versions (Terragrunt verified against a SHA-256 pinned in this action).
 
 inputs:
   terraform-version:
@@ -26,9 +26,17 @@ runs:
         set -euo pipefail
         base="https://github.com/gruntwork-io/terragrunt/releases/download/v${TG_VERSION}"
         cd "$RUNNER_TEMP"
+        # Expected SHA-256 of terragrunt_linux_amd64, taken from the official release SHA256SUMS of the
+        # pinned version. Bumping the version means adding its hash here (the release file is not trusted).
+        case "$TG_VERSION" in
+          1.1.5) expected="ffc9a19a2eeb5bd9d8dcf8fb7ce3f2a51754a815fecfbdd4aaa35e526dd1d352" ;;
+          *)
+            echo "::error::No pinned SHA-256 for Terragrunt $TG_VERSION in .github/actions/setup-iac/action.yml"
+            exit 1
+            ;;
+        esac
         curl -fsSLo terragrunt_linux_amd64 "$base/terragrunt_linux_amd64"
-        curl -fsSLo SHA256SUMS "$base/SHA256SUMS"
-        grep " terragrunt_linux_amd64$" SHA256SUMS | sha256sum -c -
+        echo "$expected  terragrunt_linux_amd64" | sha256sum -c -
         mkdir -p "$HOME/.local/bin"
         install -m 0755 terragrunt_linux_amd64 "$HOME/.local/bin/terragrunt"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"

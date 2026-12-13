@@ -867,7 +867,7 @@ node(
     "cfn-stack",
     "Backend stack",
     "oecalc-sls-backend",
-    "oecalc-sls-backend-dev in dev, oecalc-sls-backend-prod in prod (samconfig.toml). 27 resources in the template plus the ones SAM generates (scene 9).",
+    "oecalc-sls-backend-dev in dev, oecalc-sls-backend-prod in prod (samconfig.toml). 67 resources in the templates plus the ones SAM generates (scene 9).",
 )
 node("p_api", COL(2, 250), "edge", "api-gateway", "REST API", "stage <env>", API)
 node(

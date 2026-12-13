@@ -1,0 +1,144 @@
+{
+  "source": "aws/cloudformation/template.yaml before the split",
+  "resources": [
+    {
+      "logicalId": "MainKmsKey",
+      "type": "AWS::KMS::Key",
+      "name": null
+    },
+    {
+      "logicalId": "MainKmsKeyAlias",
+      "type": "AWS::KMS::Alias",
+      "name": "alias/kms-${StrippedRegion}-${Context}-${EnvironmentType}"
+    },
+    {
+      "logicalId": "MainEventBus",
+      "type": "AWS::Events::EventBus",
+      "name": "evb-${StrippedRegion}-${Context}-${EnvironmentType}"
+    },
+    {
+      "logicalId": "MainEventBusPolicy",
+      "type": "AWS::Events::EventBusPolicy",
+      "name": null
+    },
+    {
+      "logicalId": "MainEventArchive",
+      "type": "AWS::Events::Archive",
+      "name": "evba-${StrippedRegion}-${Context}-${EnvironmentType}"
+    },
+    {
+      "logicalId": "InternalErrorsTopic",
+      "type": "AWS::SNS::Topic",
+      "name": "sns-${StrippedRegion}-${Context}-internal-errors-${EnvironmentType}"
+    },
+    {
+      "logicalId": "InternalErrorsTopicPolicy",
+      "type": "AWS::SNS::TopicPolicy",
+      "name": null
+    },
+    {
+      "logicalId": "AlertsDlq",
+      "type": "AWS::SQS::Queue",
+      "name": "sqs-${StrippedRegion}-${Context}-alerts-dlq-${EnvironmentType}"
+    },
+    {
+      "logicalId": "AlertsDlqPolicy",
+      "type": "AWS::SQS::QueuePolicy",
+      "name": null
+    },
+    {
+      "logicalId": "InternalErrorsRule",
+      "type": "AWS::Events::Rule",
+      "name": "evr-${StrippedRegion}-${Context}-internal-errors-${EnvironmentType}"
+    },
+    {
+      "logicalId": "HistoryDlq",
+      "type": "AWS::SQS::Queue",
+      "name": "sqs-${StrippedRegion}-${Context}-history-dlq-${EnvironmentType}"
+    },
+    {
+      "logicalId": "HistoryQueue",
+      "type": "AWS::SQS::Queue",
+      "name": "sqs-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+    },
+    {
+      "logicalId": "HistoryQueuePolicy",
+      "type": "AWS::SQS::QueuePolicy",
+      "name": null
+    },
+    {
+      "logicalId": "CalculationPerformedRule",
+      "type": "AWS::Events::Rule",
+      "name": "evr-${StrippedRegion}-${Context}-calc-performed-${EnvironmentType}"
+    },
+    {
+      "logicalId": "HistoryTable",
+      "type": "AWS::DynamoDB::Table",
+      "name": "tb-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+    },
+    {
+      "logicalId": "BaseLayer",
+      "type": "AWS::Serverless::LayerVersion",
+      "name": "lyr-${StrippedRegion}-${Context}-base-${EnvironmentType}"
+    },
+    {
+      "logicalId": "CalculatorApi",
+      "type": "AWS::Serverless::Api",
+      "name": "apig-${StrippedRegion}-${Context}-${EnvironmentType}"
+    },
+    {
+      "logicalId": "CalcAddFunction",
+      "type": "AWS::Serverless::Function",
+      "name": "fnc-${StrippedRegion}-${Context}-calc-add-${EnvironmentType}"
+    },
+    {
+      "logicalId": "CalcSubFunction",
+      "type": "AWS::Serverless::Function",
+      "name": "fnc-${StrippedRegion}-${Context}-calc-sub-${EnvironmentType}"
+    },
+    {
+      "logicalId": "CalcMulFunction",
+      "type": "AWS::Serverless::Function",
+      "name": "fnc-${StrippedRegion}-${Context}-calc-mul-${EnvironmentType}"
+    },
+    {
+      "logicalId": "CalcDivFunction",
+      "type": "AWS::Serverless::Function",
+      "name": "fnc-${StrippedRegion}-${Context}-calc-div-${EnvironmentType}"
+    },
+    {
+      "logicalId": "HistoryWriterFunction",
+      "type": "AWS::Serverless::Function",
+      "name": "fnc-${StrippedRegion}-${Context}-history-writer-${EnvironmentType}"
+    },
+    {
+      "logicalId": "HistoryReaderFunction",
+      "type": "AWS::Serverless::Function",
+      "name": "fnc-${StrippedRegion}-${Context}-history-reader-${EnvironmentType}"
+    },
+    {
+      "logicalId": "ApiCustomDomain",
+      "type": "AWS::ApiGateway::DomainName",
+      "name": {
+        "Ref": "ApiDomainName"
+      }
+    },
+    {
+      "logicalId": "ApiBasePathMapping",
+      "type": "AWS::ApiGateway::BasePathMapping",
+      "name": {
+        "Ref": "ApiCustomDomain"
+      }
+    },
+    {
+      "logicalId": "TargetDnsNameParameter",
+      "type": "AWS::SSM::Parameter",
+      "name": "/${Context}/${EnvironmentType}/api-backends/sls/dns-name"
+    },
+    {
+      "logicalId": "TargetHostedZoneIdParameter",
+      "type": "AWS::SSM::Parameter",
+      "name": "/${Context}/${EnvironmentType}/api-backends/sls/hosted-zone-id"
+    }
+  ]
+}

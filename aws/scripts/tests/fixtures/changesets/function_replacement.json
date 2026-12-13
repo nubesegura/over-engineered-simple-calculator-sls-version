@@ -1,0 +1,28 @@
+{
+  "description": "A function is replaced",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "HistoryWriterFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "True"
+        }
+      }
+    ]
+  }
+}

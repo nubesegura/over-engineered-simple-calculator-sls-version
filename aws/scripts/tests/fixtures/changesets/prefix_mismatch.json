@@ -1,0 +1,35 @@
+{
+  "description": "Remove and Add with different prefixes",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcAddFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcSubFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      }
+    ]
+  }
+}
