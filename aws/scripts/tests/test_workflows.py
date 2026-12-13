@@ -301,6 +301,11 @@ class TestCallers:
         assert "vars.RUN_CI_ON_GITHUB != 'false'" in condition
         assert "vars.DEPLOY_ON_PUSH == 'true'" in condition
 
+    @pytest.mark.parametrize("name", ["deploy-dev.yml", "deploy-prod.yml"])
+    def test_deploy_receives_the_environment_secrets(self, name: str) -> None:
+        # Without inherit the reusable deploy.yml sees ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL as empty.
+        assert load(name)["jobs"]["deploy"]["secrets"] == "inherit"
+
     def test_ci_called_from_a_dispatch_does_not_skip_its_jobs(self) -> None:
         for job_name, job in load("ci.yml")["jobs"].items():
             assert normalized(job["if"]) == f"vars.RUN_CI_ON_GITHUB != 'false' || {GATE}", job_name

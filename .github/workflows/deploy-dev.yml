@@ -34,3 +34,6 @@ jobs:
     with:
       environment: dev
       mode: ${{ inputs.mode || 'deploy' }}
+    # deploy.yml reads ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL from the GitHub environment; without inherit the
+    # called workflow gets an empty secrets context.
+    secrets: inherit
