@@ -737,6 +737,11 @@ add(
 # Five parallel jobs, generated from the shared template of the rules repository.
 G_SEC = "Security scan"
 NO_TOKEN = "Without its token, Snyk warns and passes."  # noqa: S105 - page text, not a credential
+SNYK_SKIPPED: dict[str, Any] = {
+    "outcome": "skipped",
+    "note": "SKIP_SNYK is not 'false' (unset means skip); pip-audit reports it.",
+}
+SNYK_ON = "variable SKIP_SNYK = false"
 
 
 def sec(
@@ -751,13 +756,15 @@ def sec(
     inputs: list[str] | None = None,
 ) -> None:
     """over: extra keys (outcome, failAt, skip, note) per job: drift, pip, snyk, leaks, dep."""
+    over = {"snyk": SNYK_SKIPPED, **(over or {})}
     st = [
         {
             "id": k,
             "stage": f"ss_{k}",
             "lane": n,
             "via": "security-scan.yml",
-            **(over or {}).get(k, {}),
+            **({"after": ["pip"]} if k == "snyk" else {}),
+            **over.get(k, {}),
         }
         for n, k in enumerate(("drift", "pip", "snyk", "leaks", "dep"))
     ]
@@ -777,15 +784,15 @@ BOT_SKIP = {
 sec(
     "sec-pr",
     "Pull request, all green",
-    "Every pull request to develop or main. The five jobs run in parallel, beside CI and the custom rules scan.",
-    "Five green jobs.",
+    "Every pull request to develop or main. Four jobs run in parallel, beside CI and the custom rules scan; Snyk is opt-in.",
+    "Four green jobs; Snyk skipped.",
     {"leaks": {"note": "Scans only the commits of the pull request."}},
 )
 sec(
     "sec-push",
     "Push to develop or main",
     "Every push to develop or main, for example the merge of a pull request.",
-    "Five green jobs.",
+    "Four green jobs; Snyk skipped.",
     {"leaks": {"note": "Scans the commits of the push."}},
     "push",
     "Push or merge",
@@ -795,7 +802,7 @@ sec(
     "sec-week",
     "Weekly schedule",
     "Every Monday at 06:00 UTC on the default branch. It finds new advisories even when no code changed.",
-    "Five green jobs, or red when an advisory was published for a dependency in use.",
+    "Four green jobs (five with SKIP_SNYK = false), or red when an advisory was published for a dependency in use.",
     {"leaks": {"note": "Scans the full history."}},
     "schedule",
     "Monday 06:00 UTC",
@@ -805,7 +812,7 @@ sec(
     "sec-manual",
     "Manual run",
     "Run workflow on the security scan. It has no inputs.",
-    "The same five jobs as the schedule, on the chosen branch.",
+    "The same jobs as the schedule, on the chosen branch.",
     {"leaks": {"note": "Scans the full history."}},
     "manual",
     "Run workflow (manual)",
@@ -818,7 +825,7 @@ sec(
     "Green with warnings; the full checks run on the push after the merge.",
     {"drift": BOT_SKIP, "snyk": {"note": NO_TOKEN}},
     ref="from Dependabot or a fork",
-    inputs=["no repository secrets in this run"],
+    inputs=["no repository secrets in this run", SNYK_ON],
 )
 sec(
     "sec-nosnyk",
@@ -826,7 +833,7 @@ sec(
     "The secret SNYK_TOKEN is not available to the run.",
     "Green with a warning: the other four jobs still check the change.",
     {"snyk": {"note": NO_TOKEN}},
-    inputs=["SNYK_TOKEN not available"],
+    inputs=[SNYK_ON, "SNYK_TOKEN not available"],
 )
 sec(
     "sec-leak",
@@ -841,7 +848,10 @@ sec(
     "Vulnerable Python package",
     "A package of a dependency manifest has a known vulnerability without a reviewed exception.",
     OTHERS + " Update the package, or add a reviewed exception with an expiry date.",
-    {"pip": red(2, "pip-audit reports a vulnerability.")},
+    {
+        "pip": red(2, "pip-audit reports a vulnerability."),
+        "snyk": {"outcome": "skipped", "note": "Snyk never runs after a failed pip-audit."},
+    },
 )
 sec(
     "sec-snyk",
@@ -849,6 +859,7 @@ sec(
     "Snyk reports a high or critical severity in a dependency. Medium and low are only listed.",
     OTHERS + " The summary lists the package and its upgrade path.",
     {"snyk": red(2, "A high or critical severity blocks.")},
+    inputs=[SNYK_ON],
 )
 sec(
     "sec-drift",
@@ -881,8 +892,11 @@ sec(
     "A new commit reaches an open pull request while the scan of the previous commit still runs.",
     "The older run is canceled; a new run starts for the new commit (not drawn).",
     {
-        k: {"outcome": "canceled", "note": "Canceled: a newer commit replaced this run."}
-        for k in ("drift", "pip", "snyk", "leaks", "dep")
+        **{
+            k: {"outcome": "canceled", "note": "Canceled: a newer commit replaced this run."}
+            for k in ("drift", "pip", "leaks", "dep")
+        },
+        "snyk": {"outcome": "skipped", "note": "Never started: it waits for pip-audit."},
     },
 )
 

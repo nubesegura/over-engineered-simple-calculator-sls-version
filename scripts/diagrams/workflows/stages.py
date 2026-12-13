@@ -34,6 +34,7 @@ DM = "runs only if manual run or (vars.RUN_CI_ON_GITHUB != false and vars.DEPLOY
 XM = "ubuntu-latest, 120 min, environment: dev, concurrency iac-dev (shared with Deploy DEV)"
 SCAN = "Scan with the custom rules"
 RULES_READY = "the rules token is available"
+SNYK_OFF = "vars.SKIP_SNYK != 'false'"
 
 
 def scan_setup(checkout: str) -> list[dict[str, Any]]:
@@ -631,14 +632,20 @@ stages = {
                 "pip-audit on each manifest. A known vulnerability without a reviewed exception (reason and expiry date, at most 90 days) or an audit that cannot finish fails the job.",
                 "Audit every dependency manifest",
             ),
+            task(
+                "Report that Snyk is skipped",
+                "A notice and a summary line say that Snyk is skipped and how to turn it on.",
+                "Report that Snyk is skipped",
+                SNYK_OFF,
+            ),
         ],
     ),
     "ss_snyk": stage(
         "security-scan.yml",
         "snyk",
         "Snyk Open Source",
-        "ubuntu-latest, 45 min, Python 3.14; public repository: runs on every event; secret SNYK_TOKEN",
-        "Tests every Python dependency manifest with Snyk. Without its token, Snyk warns and passes.",
+        "runs only if vars.SKIP_SNYK == false, after pip-audit passes; ubuntu-latest, 45 min, Python 3.14; secret SNYK_TOKEN",
+        "Tests every Python dependency manifest with Snyk. Opt-in: skipped unless SKIP_SNYK is 'false'. Without its token, Snyk warns and passes.",
         [
             *scan_setup("Check out the repository"),
             task(
@@ -733,7 +740,7 @@ files = {
         ],
     },
     "security-scan.yml": {
-        "role": "Security scan of the dependencies and the git history as five parallel jobs: template drift, pip-audit, Snyk Open Source, gitleaks and Dependabot coverage. Generated from the shared template of the rules repository. A newer commit on a pull request cancels the older run.",
+        "role": "Security scan of the dependencies and the git history as five jobs: template drift, pip-audit, gitleaks and Dependabot coverage in parallel, and Snyk Open Source after pip-audit only when the variable SKIP_SNYK is 'false'. Generated from the shared template of the rules repository. A newer commit on a pull request cancels the older run.",
         "triggers": [
             "pull request to develop or main",
             "push to develop or main",
