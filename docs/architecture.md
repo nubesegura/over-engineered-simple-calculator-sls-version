@@ -9,7 +9,7 @@ flowchart LR
     page([Webpage on CloudFront<br/>other repository]) -->|"Authorization: ID token"| apigw
     cognito[(Cognito user pool<br/>owned by the webpage repository)] -.->|"token validation"| apigw
     subgraph acct["One AWS account per environment, us-east-2"]
-        waf["Regional web ACL (prod, when published by the add-ons)"] -.-> apigw["API Gateway REST<br/>stage dev | prod<br/>/api/v1 and /api/sls/v1"]
+        waf["Regional web ACL for this API (prod, when published by the add-ons; not the portal)"] -.-> apigw["API Gateway REST<br/>stage dev | prod<br/>/api/v1 and /api/sls/v1"]
         apigw --> calc["Lambda calc-add / sub / mul / div"]
         apigw --> reader["Lambda history-reader"]
         calc -.->|CalculationPerformed| evb>"EventBridge bus + archive"]
@@ -63,7 +63,7 @@ The root outputs are `ApiBaseUrl`, `ApiRegionalDomainName`, `ApiId`, `EventBusAr
 | API custom domain | `api.over-engineered-simple-calculator.dev.nube-segura.com` | `api.over-engineered-simple-calculator.nube-segura.com` |
 | CORS allowed origin | `*` | `https://over-engineered-simple-calculator.nube-segura.com` |
 | Stage throttling (rate / burst) | 20 / 40 | 50 / 100 |
-| Web ACL association | no | when a regional web ACL is published |
+| Web ACL association (this API, not the web portal) | no | when a regional web ACL is published |
 | X-Ray tracing | off | on (Lambdas and stage) |
 | Log retention | 14 days | 90 days |
 | EventBridge archive retention | 14 days | 30 days |
@@ -117,3 +117,4 @@ In accordance with architectural standards, architecture diagrams are strictly s
 - **Layers:** [architect_layers.drawio](architect_layers.drawio) (exported as [architect_layers.png](architect_layers.png)) shows the layers of the backend.
 - **GitHub Actions pipelines** (open in a browser; works offline): [workflows-flow-animation.html](workflows-flow-animation.html).
 - **Scenario animation** (open in a browser; works offline): [architecture-scenarios.html](architecture-scenarios.html).
+- **Stacks map** (open in a browser; works offline): [stacks-map.html](stacks-map.html) shows every resource of the root and nested stacks in dev and prod and where each one is drawn.

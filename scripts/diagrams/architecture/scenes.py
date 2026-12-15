@@ -3,8 +3,8 @@
 
 Each node and edge belongs to one scene (its id starts with the scene prefix). build.py hides everything else at
 the start of a scene, so every scene can place its own nodes in the shared zones of layout.py.
-Every claim in a caption must be traceable to aws/cloudformation/ (template.yaml, samconfig.toml, parameters/),
-aws/src/ or .github/workflows/; the README lists the sources.
+Every claim in a caption must be traceable to aws/cloudformation/ (templates/root.yaml, templates/nested/,
+stacks.json, parameters/), aws/scripts/, aws/src/ or .github/workflows/; the README lists the sources.
 """
 
 from typing import Any
@@ -78,13 +78,13 @@ def step(title: str, text: str, **kw: Any) -> dict[str, Any]:
     return {"title": title, "text": text, **kw}
 
 
-FN = "Python 3.14, arm64, 256 MB, 30 s timeout, the shared base layer (template Globals)."
+FN = "Python 3.14, arm64, 256 MB, the shared base layer, a new version and the alias live on every change (Globals of nested/app.yaml); timeout 5 s for the calc functions, 10 s for the history functions."
 BROWSER = "The web page of the web page repository, running in the browser. It sends the Cognito ID token of the signed-in user in the Authorization header."
 COGNITO = "User pool of the web page repository. API Gateway verifies the ID tokens against it (authorizer CognitoAuth, header Authorization). The pool id reaches the template as the parameter CognitoUserPoolId."
-API = "AWS::Serverless::Api CalculatorApi, apig-useast2-oecalc-<env>, stage <env>. Default authorizer CognitoAuth on every method, CORS for GET, POST and OPTIONS, X-Ray only when EnableXRay is true (prod). SAM creates the deployment and the stage."
-DOMAIN = "AWS::ApiGateway::DomainName ApiCustomDomain: regional endpoint, TLS_1_2, certificate ARN resolved from SSM /oecalc/<env>/api-certificate-arn. Created only when ApiDomainName is set (dev and prod both set it in samconfig.toml)."
+API = "AWS::Serverless::Api CalculatorApi, apig-useast2-oecalc-<env>, stage <env>. Default authorizer CognitoAuth on every method, CORS for GET, POST and OPTIONS, X-Ray only when EnableXRay is true (prod). Throttling 20/40 requests per second in dev, 50/100 in prod. The SAM transform creates the deployment and the stage."
+DOMAIN = "AWS::ApiGateway::DomainName ApiCustomDomain: regional endpoint, TLS_1_2, certificate ARN resolved from SSM /oecalc/<env>/api-certificate-arn. ApiDomainName is required because the execute-api endpoint is disabled: api.over-engineered-simple-calculator.dev.nube-segura.com in dev, api.over-engineered-simple-calculator.nube-segura.com in prod."
 BUS = "AWS::Events::EventBus evb-useast2-oecalc-<env>. Its policy lets only principals of this account put events; an archive keeps every event."
-TABLE = "tb-useast2-oecalc-history-<env>: on demand, hash key id, index by-occurred-at (record_type, occurred_at_id), encrypted with the workload key. Point-in-time recovery and deletion protection only in prod."
+TABLE = "tb-useast2-oecalc-history-<env>: on demand, hash key id, index by-occurred-at (record_type, occurred_at_id), encrypted with the workload key. Point-in-time recovery, deletion protection and Contributor Insights only in prod (DataStack)."
 
 # =====================================================================================================
 # 1. Calculation request
@@ -124,7 +124,7 @@ for nid, op, y in (
         "lambda-function",
         f"calc-{op}",
         "Lambda function",
-        f"fnc-useast2-oecalc-calc-{op}-<env>, handler of aws/src/services/calc-{op}. Paths POST /{op}, /api/v1/{op} and /api/sls/v1/{op}. {FN} May only put events on the bus (EventBridgePutEventsPolicy).",
+        f"fnc-useast2-oecalc-calc-{op}-<env>, handler of aws/src/services/calc-{op}. Paths POST /{op}, /api/v1/{op} and /api/sls/v1/{op}. {FN} Its own role iamr-useast2-oecalc-calc-{op}-<env> (baseline permissions boundary) may only write its log group, put events on the bus and, in prod, write X-Ray traces.",
     )
 node("r_bus", COL(2, 290), "data", "eventbridge-custom-event-bus", "Event bus", "custom bus", BUS)
 edge("r_br_r53", "r_browser", "r_r53", "call", "DNS", fromSide="t", toSide="l", labelAt=0.3)
@@ -176,7 +176,7 @@ for nid, to_at, x in (
     )
 scene(
     "1. Calculation",
-    "A calculation from the browser to a function and back, as aws/cloudformation/template.yaml and the calc handlers define it. Route 53 and Cognito belong to other repositories.",
+    "A calculation from the browser to a function and back, as nested/app.yaml (AppStack) and the calc handlers define it; dev and prod differ only in the CORS origin, throttling and X-Ray. Route 53 and Cognito belong to other repositories.",
     [
         step(
             "The browser looks up the API name",
@@ -270,7 +270,7 @@ node(
     "lambda-function",
     "history-writer",
     "batch of 10",
-    f"fnc-useast2-oecalc-history-writer-<env>, aws/src/services/history-writer. {FN} Polls the history queue (SQSPollerPolicy) and writes the table (DynamoDBCrudPolicy).",
+    f"fnc-useast2-oecalc-history-writer-<env>, aws/src/services/history-writer. {FN} Its own role may consume the history queue, put items in the table, put error events and decrypt the queue and the table through the workload key.",
 )
 node("h_tb", COL(2, 360), "data", "dynamodb-table", "History table", "on demand", TABLE)
 node(
@@ -280,7 +280,7 @@ node(
     "kms",
     "Workload key",
     "rotation on",
-    "AWS::KMS::Key MainKmsKey, alias alias/kms-useast2-oecalc-<env>: yearly rotation, deletion window 7 days in dev and 30 in prod. It encrypts the table, the three queues and the errors topic; its policy also admits CloudWatch Logs, EventBridge, SNS and SQS.",
+    "AWS::KMS::Key MainKmsKey, alias alias/kms-useast2-oecalc-<env>: yearly rotation, deletion window 7 days in dev and 30 in prod. It encrypts the table, the three queues and the errors topic; its policy allows use only through SQS, SNS and DynamoDB of this account and lets EventBridge and CloudWatch alarms write to them. Log groups use the service key.",
 )
 edge("h_calc_bus", "h_calc", "h_bus", "event", "PutEvents")
 edge("h_bus_arch", "h_bus", "h_arch", "data", "copy", fromSide="b", toSide="t")
@@ -344,7 +344,7 @@ node(
     "lambda-function",
     "history-reader",
     "read only",
-    f"fnc-useast2-oecalc-history-reader-<env>, aws/src/services/history-reader. Paths GET /history, /api/v1/history and /api/sls/v1/history. {FN} Its only permission is DynamoDBReadPolicy on the table.",
+    f"fnc-useast2-oecalc-history-reader-<env>, aws/src/services/history-reader. Paths GET /history, /api/v1/history and /api/sls/v1/history. {FN} Its own role may query the table and its index (decrypting through the workload key) and put error events.",
 )
 node(
     "q_gsi",
@@ -617,7 +617,7 @@ node(
     "lambda-function",
     "history-writer",
     "batch of 10",
-    "The function of scene 2: up to 10 messages per invocation, 30 s timeout.",
+    "The function of scene 2: up to 10 messages per invocation, at most 5 at a time, 10 s timeout.",
 )
 node("d_tb", COL(3, 250), "data", "dynamodb-table", "History table", "on demand", TABLE)
 node(
@@ -668,7 +668,7 @@ scene(
         ),
         step(
             "A crashed invocation is retried",
-            "If the whole invocation fails (an exception at start-up, the 30 s timeout), the batch becomes visible again after 60 s and is received again.",
+            "If the whole invocation fails (an exception at start-up, the 10 s timeout), the batch becomes visible again after 60 s and is received again.",
             nodes={"d_w": {"badge": "CRASH", "bk": "bad"}},
             flow=["d_q_w", "~d_q_w"],
         ),
@@ -714,7 +714,7 @@ node(
     "ssm-parameter-store",
     "Cert ARN",
     "SSM parameter",
-    "/oecalc/<env>/api-certificate-arn, written by shared-resources. It must exist before this stack is deployed with a custom domain.",
+    "/oecalc/<env>/api-certificate-arn, written by shared-resources. It must exist before the first deployment; the deploy script checks it before anything else.",
 )
 node(
     "e_r53",
@@ -733,7 +733,7 @@ node(
     "cloudformation",
     "CloudFormation",
     "stack deploy",
-    "The deployment of the stack oecalc-sls-backend-<env> (scene 8).",
+    "The deployment of AppStack, nested in stk-useast2-oecalc-sls-<env> (scenes 8 and 9).",
 )
 node(
     "e_dom",
@@ -794,7 +794,7 @@ scene(
         ),
         step(
             "The stack resolves it at deploy time",
-            "The custom domain reads the ARN through a dynamic SSM reference while CloudFormation deploys the stack. Without the parameter the deployment fails.",
+            "The custom domain reads the ARN through a dynamic SSM reference while CloudFormation deploys the stack. Without the parameter the deploy script stops before any change.",
             flow=["e_cert_cfn", "e_cfn_dom"],
         ),
         step(
@@ -809,7 +809,7 @@ scene(
         ),
         step(
             "shared-resources builds the record",
-            "The other repository reads them and keeps one weighted alias record per backend; its weight for sls decides how much traffic reaches this stack.",
+            "The other repository reads them and keeps one weighted alias record per backend; its weight for sls decides how much traffic reaches this backend.",
             flow=[["e_p1_r53", "e_p2_r53"]],
         ),
         step(
@@ -821,139 +821,284 @@ scene(
 )
 
 # =====================================================================================================
-# 8. Deployment with SAM
+# 8. Deployment to dev and 9. deployment to prod (same reusable workflow, different gates and steps)
 # =====================================================================================================
+GH = "Workflow deploy.yml, called by {caller} on a manual run, or on a push to {branch} when the repository variable DEPLOY_ON_PUSH is 'true'. The GitHub environment {env} holds ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL and the Cognito variables. No official GitHub icon: generic repository icon."
+ROLE = "ROLE_ARN of the GitHub environment {env}, assumed through OIDC for one hour. The role, its OIDC trust and the permissions boundary belong to the account baseline, not to this repository."
+BUCKET = "Artifacts bucket of the add-ons (name in SSM /addons/org/sam-artifacts/bucket-name), same account. cfn_package uploads the packaged templates and code under over-engineered-simple-calculator-sls-version/{env}."
+CHANGESET = "One root change set with IncludeNestedStacks, capabilities IAM, named IAM and auto expand. cfn_package checks that every nested template in it is the one uploaded; cfn_guard refuses any removal, replacement or unknown change outside a closed allow-list."
+STACKSET = "stk-useast2-oecalc-sls-{env} and its nested stacks SecurityStack, MessagingStack, DataStack and AppStack (67 resources in the templates; scene 10)."
+
+
+def deploy_nodes(px: str, env: str, caller: str, branch: str) -> None:
+    node(
+        f"{px}_gh",
+        OUT(250),
+        "ops",
+        "git-repository-light",
+        "GitHub",
+        f"Deploy {env.upper()}",
+        GH.format(caller=caller, branch=branch, env=env),
+    )
+    node(
+        f"{px}_role",
+        OTH(400),
+        "auth",
+        "iam-role",
+        "Deploy role",
+        f"{env} account",
+        ROLE.format(env=env),
+    )
+    node(
+        f"{px}_s3",
+        COL(0, 120),
+        "data",
+        "s3-bucket",
+        "Artifacts",
+        "add-ons bucket",
+        BUCKET.format(env=env),
+    )
+    node(
+        f"{px}_cfn", COL(0, 250), "ops", "cloudformation", "Change set", "root + nested", CHANGESET
+    )
+    node(
+        f"{px}_stack",
+        COL(1, 250),
+        "ops",
+        "cfn-stack",
+        "Root stack",
+        f"sls-{env}",
+        STACKSET.format(env=env),
+    )
+    node(f"{px}_api", COL(2, 250), "edge", "api-gateway", "REST API", f"stage {env}", API)
+    node(
+        f"{px}_fn",
+        COL(2, 380),
+        "compute",
+        "lambda-function",
+        "Six functions",
+        "alias live",
+        "calc-add, calc-sub, calc-mul, calc-div, history-reader and history-writer with the base layer and one explicit role each. Every change publishes a version; the post-deploy check requires the alias live to match $LATEST.",
+    )
+    edge(
+        f"{px}_gh_role",
+        f"{px}_gh",
+        f"{px}_role",
+        "event",
+        "OIDC",
+        fromSide="b",
+        toSide="l",
+        fromAt=0.3,
+        labelAt=0.3,
+    )
+    edge(
+        f"{px}_gh_s3",
+        f"{px}_gh",
+        f"{px}_s3",
+        "control",
+        "package",
+        fromSide="t",
+        toSide="l",
+        labelAt=0.6,
+    )
+    edge(f"{px}_gh_cfn", f"{px}_gh", f"{px}_cfn", "control", "change set", labelAt=0.75)
+    edge(f"{px}_s3_cfn", f"{px}_s3", f"{px}_cfn", "data", "templates", fromSide="b", toSide="t")
+    edge(f"{px}_cfn_stack", f"{px}_cfn", f"{px}_stack", "control", "execute", state="off")
+    edge(f"{px}_stack_api", f"{px}_stack", f"{px}_api", "control", "", state="off")
+    edge(
+        f"{px}_stack_fn",
+        f"{px}_stack",
+        f"{px}_fn",
+        "control",
+        "",
+        fromSide="b",
+        toSide="l",
+        state="off",
+    )
+    edge(
+        f"{px}_gh_api",
+        f"{px}_gh",
+        f"{px}_api",
+        "call",
+        "no token: 401",
+        fromSide="b",
+        toSide="r",
+        fromAt=0.7,
+        via=[[125.2, 620], [1130, 620], [1130, 278]],
+        labelAt=0.45,
+        state="off",
+    )
+
+
 begin("deploy")
+deploy_nodes("p", "dev", "deploy-dev.yml", "develop")
 node(
-    "p_gh",
-    OUT(250),
-    "ops",
-    "git-repository-light",
-    "GitHub",
-    "Actions, OIDC",
-    "Workflow deploy.yml, called by deploy-dev.yml and deploy-prod.yml on a manual run, or on a push to develop or main when the repository variable DEPLOY_ON_PUSH is 'true'. No official GitHub icon: generic repository icon.",
-)
-node(
-    "p_role",
-    OTH(400),
-    "auth",
-    "iam-role",
-    "Deploy role",
-    "outside repo",
-    "ROLE_ARN of the GitHub environment. The role and its OIDC trust are managed outside this repository.",
-)
-node(
-    "p_s3",
-    COL(0, 120),
-    "data",
-    "s3-bucket",
-    "SAM bucket",
-    "managed by SAM",
-    "Created by the SAM CLI (resolve_s3 = true in samconfig.toml) in its own managed stack, not by this repository. It holds the packaged functions, the layer and the template.",
-)
-node(
-    "p_cfn",
-    COL(0, 250),
-    "ops",
-    "cloudformation",
-    "CloudFormation",
-    "change set",
-    "sam deploy creates a change set and executes it without confirmation, with CAPABILITY_IAM and CAPABILITY_AUTO_EXPAND. A failed update rolls back.",
-)
-node(
-    "p_stack",
-    COL(1, 250),
+    "p_pol",
+    COL(1, 120),
     "ops",
     "cfn-stack",
-    "Backend stack",
-    "oecalc-sls-backend",
-    "oecalc-sls-backend-dev in dev, oecalc-sls-backend-prod in prod (samconfig.toml). 67 resources in the templates plus the ones SAM generates (scene 9).",
-)
-node("p_api", COL(2, 250), "edge", "api-gateway", "REST API", "stage <env>", API)
-node(
-    "p_fn",
-    COL(2, 380),
-    "compute",
-    "lambda-function",
-    "Six functions",
-    "and their roles",
-    "calc-add, calc-sub, calc-mul, calc-div, history-reader and history-writer, with the base layer. SAM generates one execution role per function from its policy templates.",
+    "Rehearsal",
+    "policies, dev only",
+    "cfn_deploy.py check-nested-policy --env dev: sets the prod stack policies on the dev DataStack and SecurityStack, reads them back and restores allow-all. A pass is the evidence the owner records as PROD_NESTED_POLICY_REHEARSAL = passed for prod.",
 )
 edge(
-    "p_gh_role",
-    "p_gh",
-    "p_role",
-    "event",
-    "OIDC",
+    "p_pol_stack",
+    "p_pol",
+    "p_stack",
+    "control",
+    "set, restore",
     fromSide="b",
-    toSide="l",
-    fromAt=0.3,
-    labelAt=0.3,
-)
-edge("p_gh_s3", "p_gh", "p_s3", "control", "upload", fromSide="t", toSide="l", labelAt=0.6)
-edge("p_gh_cfn", "p_gh", "p_cfn", "control", "sam deploy", labelAt=0.75)
-edge("p_s3_cfn", "p_s3", "p_cfn", "data", "artifacts", fromSide="b", toSide="t")
-edge("p_cfn_stack", "p_cfn", "p_stack", "control", "execute")
-edge("p_stack_api", "p_stack", "p_api", "control", "")
-edge("p_stack_fn", "p_stack", "p_fn", "control", "", fromSide="b", toSide="l")
-edge(
-    "p_gh_api",
-    "p_gh",
-    "p_api",
-    "call",
-    "no token: 401",
-    fromSide="b",
-    toSide="r",
-    fromAt=0.7,
-    via=[[125.2, 600], [1130, 600], [1130, 278]],
-    labelAt=0.45,
+    toSide="t",
     state="off",
 )
 scene(
-    "8. Deployment (SAM)",
-    "The deploy job of deploy.yml with IAC_TOOL = cloudformation, from the start of the run to the smoke test. With IAC_TOOL = terraform the same job runs Terragrunt instead; see workflows-flow-animation.html.",
+    "8. Deploy dev",
+    "Deploy DEV from develop: the only environment with a review-only mode and with the nested stack policy rehearsal. Same reusable workflow as prod (deploy.yml); see workflows-flow-animation.html for every job and step.",
     [
         step(
-            "A run starts the deployment",
-            "A manual run of Deploy DEV (from develop) or Deploy PROD (from main) starts it; so does a push to that branch when the repository variable DEPLOY_ON_PUSH is 'true'. The checks of ci.yml run first.",
+            "A run starts, mode deploy or review-only",
+            "A manual run of Deploy DEV picks the mode (deploy by default, or review-only); a push to develop deploys only when DEPLOY_ON_PUSH is 'true'. The checks of ci.yml run first.",
+            pulse=["p_gh"],
+            nodes={"p_gh": {"badge": "DEV", "bk": "info"}},
+        ),
+        step(
+            "Guards before any credential",
+            "The job checks IAC_TOOL, the mode and the Cognito variables of the dev environment, then builds the packages and templates offline.",
             pulse=["p_gh"],
         ),
         step(
-            "Guards before any change",
-            "The job checks the branch, IAC_TOOL, the variables and secrets of the GitHub environment.",
-            pulse=["p_gh"],
-        ),
-        step(
-            "Short-lived credentials",
-            "configure-aws-credentials assumes ROLE_ARN through OIDC, then the job checks that the account equals AWS_ACCOUNT_ID.",
+            "Short-lived credentials in the dev account",
+            "The front checks assume ROLE_ARN through OIDC, require the account to equal AWS_ACCOUNT_ID and the branch to be develop, and read the boundary, the old layout and the bucket.",
             flow=["p_gh_role", "~p_gh_role"],
         ),
         step(
-            "sam build",
-            "SAM prepares the six functions and the base layer that the template names.",
-            pulse=["p_gh"],
-        ),
-        step(
-            "Artifacts to the SAM bucket",
-            "sam deploy uploads the packaged code and the template to the bucket that the SAM CLI manages for the account.",
+            "Templates and code to the add-ons bucket",
+            "cfn_package uploads the root and nested templates and the code under the dev prefix of the artifacts bucket.",
             flow=["p_gh_s3"],
         ),
         step(
-            "A change set on the stack",
-            "CloudFormation applies the change set to oecalc-sls-backend-<env> with the parameters of samconfig.toml.",
-            flow=["p_gh_cfn", "p_s3_cfn", "p_cfn_stack"],
+            "One change set, checked twice",
+            "A single root change set covers the four nested stacks. The integrity check compares every nested template with the uploaded one, and the guard refuses removals and replacements.",
+            flow=["p_gh_cfn", "p_s3_cfn"],
+            pulse=["p_cfn"],
         ),
         step(
-            "The stack updates its resources",
-            "API, functions, roles, queues, table and the rest of the template change in one stack; a failure rolls the whole stack back.",
-            flow=[["p_stack_api", "p_stack_fn"]],
+            "Review-only stops here",
+            "In mode review-only the change set is deleted after the guard: nothing is executed, no smoke test and no rehearsal run. The owner reads the change list in the job summary.",
+            nodes={"p_cfn": {"badge": "REVIEW", "bk": "warn"}},
+            pulse=["p_cfn"],
+        ),
+        step(
+            "Mode deploy: execute",
+            "The root change set is executed; CloudFormation updates the nested stacks in order and rolls back on failure. Then the aliases are checked and ApiBaseUrl is handed to the smoke test.",
+            nodes={"p_cfn": {"badge": ""}},
+            edges={"p_cfn_stack": "on", "p_stack_api": "on", "p_stack_fn": "on"},
+            flow=["p_cfn_stack", ["p_stack_api", "p_stack_fn"]],
         ),
         step(
             "Smoke test: 401 without a token",
-            "The job reads the ApiBaseUrl output and posts to /add without a token until it gets 401 (10 tries).",
+            "The smoke test posts to /add without a token through the dev custom domain and expects 401, and checks the CORS preflight (origin * in dev).",
             edges={"p_gh_api": "on"},
             flow=["p_gh_api", "~p_gh_api"],
         ),
+        step(
+            "Rehearsal of the prod stack policies",
+            "Dev only: the prod policies are set on the dev DataStack and SecurityStack, read back and replaced by allow-all, so dev stays destroyable. Prod refuses to deploy until this has passed.",
+            edges={"p_pol_stack": "on"},
+            flow=["p_pol_stack"],
+        ),
     ],
-    late=("p_gh_api",),
+    late=("p_gh_api", "p_cfn_stack", "p_stack_api", "p_stack_fn", "p_pol_stack"),
+)
+
+begin("deployprod")
+deploy_nodes("g", "prod", "deploy-prod.yml", "main")
+node(
+    "g_pol",
+    COL(1, 120),
+    "ops",
+    "cfn-stack",
+    "Stack policies",
+    "prod only",
+    "Versioned policies stack-policy-root-prod.json, -data-prod.json and -security-prod.json: no replacement or deletion of the four nested stacks, of HistoryTable and of the key and its alias. cfn_deploy.py sets each one and reads it back, and turns on termination protection.",
+)
+node(
+    "g_waf",
+    COL(3, 250),
+    "auth",
+    "waf",
+    "API web ACL",
+    "add-ons, prod",
+    "Regional web ACL of the add-ons for this REST API stage (not the web portal, which has its own WAF in its own repository). Only its association belongs to AppStack (condition HasWebAcl). The SSM name of its ARN is empty in stacks.json, so the prod API runs without WAF under deviation APIGW-10-PROD-WAF (review by 2027-03-31); the post-deploy check requires no web ACL on the stage until one is published.",
+)
+edge(
+    "g_pol_stack",
+    "g_pol",
+    "g_stack",
+    "control",
+    "deny replace",
+    fromSide="b",
+    toSide="t",
+    state="off",
+)
+edge("g_waf_api", "g_waf", "g_api", "event", "not published", state="idle")
+scene(
+    "9. Deploy prod",
+    "Deploy PROD from main: deploy only (there is no review-only run in prod), behind the rehearsal gate, then hardened and checked. Same reusable workflow as dev.",
+    [
+        step(
+            "A run starts, deploy only",
+            "A manual run of Deploy PROD from main, or a push to main when DEPLOY_ON_PUSH is 'true'. Deploy PROD has no mode input, and deploy.yml refuses review-only for prod.",
+            pulse=["g_gh"],
+            nodes={"g_gh": {"badge": "PROD", "bk": "warn"}},
+        ),
+        step(
+            "The rehearsal gate",
+            "Prod is blocked unless the prod environment variable PROD_NESTED_POLICY_REHEARSAL is 'passed' (set by the owner after the dev rehearsal). Then the Cognito variables are checked and the build runs offline.",
+            pulse=["g_gh"],
+        ),
+        step(
+            "Short-lived credentials in the prod account",
+            "OIDC into the role of the prod environment; the account must equal AWS_ACCOUNT_ID and only main may run prod.",
+            flow=["g_gh_role", "~g_gh_role"],
+        ),
+        step(
+            "No API web ACL to attach yet",
+            "The parameters read the web ACL ARN from the SSM name in stacks.json. That name is empty, so WebAclArn stays empty and the job summary says prod without WAF (APIGW-10-PROD-WAF): the API stage has no web ACL; the web portal keeps its own WAF.",
+            pulse=["g_waf"],
+            edges={"g_waf_api": "idle"},
+            nodes={"g_waf": {"badge": "NONE YET", "bk": "idle"}},
+        ),
+        step(
+            "Package, change set, integrity, guard",
+            "Same as dev: templates and code to the prod prefix of the bucket, one root change set, the integrity check and the guard.",
+            flow=["g_gh_s3", "g_gh_cfn", "g_s3_cfn"],
+        ),
+        step(
+            "Execute",
+            "The change set is executed on stk-useast2-oecalc-sls-prod; a failure rolls the nested stacks back.",
+            edges={"g_cfn_stack": "on", "g_stack_api": "on", "g_stack_fn": "on"},
+            flow=["g_cfn_stack", ["g_stack_api", "g_stack_fn"]],
+        ),
+        step(
+            "Hardening",
+            "Termination protection on the root stack, then the root, DataStack and SecurityStack policies, each read back and compared with the versioned file.",
+            edges={"g_pol_stack": "on"},
+            flow=["g_pol_stack"],
+            nodes={"g_stack": {"badge": "PROTECTED", "bk": "ok"}},
+        ),
+        step(
+            "Post-deploy checks",
+            "The aliases must match $LATEST, and the stage must carry exactly the expected web ACL: none today. A stray association fails the run.",
+            pulse=["g_fn", "g_api"],
+        ),
+        step(
+            "Smoke test with the prod origin",
+            "401 without a token through the prod custom domain, and the CORS preflight must allow the web page origin only.",
+            edges={"g_gh_api": "on"},
+            flow=["g_gh_api", "~g_gh_api"],
+        ),
+    ],
+    late=("g_gh_api", "g_cfn_stack", "g_stack_api", "g_stack_fn", "g_pol_stack"),
+    start={"nodes": {"g_waf": {"mode": "standby"}}},
 )

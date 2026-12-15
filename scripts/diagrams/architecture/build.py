@@ -27,13 +27,13 @@ from typing import Any
 import yaml
 from layout import NODE, SIZE, ZONES
 from scenes import EDGES, NODES, SCENES
-from stacks import LINKS, OTHER, RESOURCES, STACK, STEPS
+from stacks import LINKS, OTHER, RESOURCES, STACKS, STEPS
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PAGE = REPO / "docs" / "architecture-scenarios.html"
 CFN_DIR = REPO / "aws" / "cloudformation"
-AS_OF = "2026-12-12"
+AS_OF = "2026-12-15"
 SOURCES = (
     "aws/cloudformation/templates (root.yaml, nested/, stacks.json) and parameters/, "
     "aws/src (handlers and "
@@ -83,7 +83,7 @@ GROUP_BY_SERVICE = {
     "SNS": "SNS",
     "SQS": "SQS",
     "DynamoDB": "DynamoDB",
-    "Serverless": "Lambda and API Gateway (SAM)",
+    "Serverless": "Lambda and API Gateway (SAM transform)",
     "ApiGateway": "API Gateway",
     "SSM": "Systems Manager",
     "CloudFormation": "CloudFormation (nested stacks)",
@@ -91,6 +91,14 @@ GROUP_BY_SERVICE = {
     "Logs": "CloudWatch Logs",
     "IAM": "IAM",
     "WAFv2": "WAF",
+}
+CONDITIONS = {
+    "IsProd": "Prod only (condition IsProd).",
+    "HasWebAcl": (
+        "Prod only, when the add-ons publish a regional web ACL for this API "
+        "(condition HasWebAcl); "
+        "none is published yet. Not the web portal, which has its own WAF."
+    ),
 }
 NAME_KEYS = (
     "Name",
@@ -177,32 +185,37 @@ def resource_name(props: dict[str, Any], stack: str, values: dict[str, str]) -> 
 def build_stacks(
     template: dict[str, Any], names: dict[str, str], values: dict[str, str], err: list[str]
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
-    """Nodes, edges and the scene of the Stacks tab, and the STACKS table."""
-    stack = names["dev"].removesuffix("-dev") + "-<env>"
-    if names["prod"] != stack.replace("<env>", "prod"):
+    """Nodes, edges and the scene of the Stacks tab, and the STACKS table (one card per stack)."""
+    root = names["dev"].removesuffix("-dev") + "-<env>"
+    if names["prod"] != root.replace("<env>", "prod"):
         err.append(f"stacks.json: root stack names do not follow one pattern: {names}")
     res: dict[str, Any] = template.get("Resources", {})
-    nid = f"s_{STACK['id']}"
-    nodes: dict[str, Any] = {
-        nid: {
-            **STACK["slot"],
+    files = {f.relative_to(CFN_DIR).as_posix() for f in template_files(REPO)}
+    nodes: dict[str, Any] = {}
+    for st in STACKS:
+        if st["file"] not in files:
+            err.append(f"stacks.py STACKS[{st['id']}]: {st['file']} is not in stacks.json")
+        mine = [k for k, v in res.items() if v["_file"] == st["file"]]
+        nodes[f"s_{st['id']}"] = {
+            **st["slot"],
             "kind": "ops",
             "icon": "cfn-stack",
-            "title": STACK["title"],
-            "sub": "root and nested",
-            "detail": f"{names['dev']} in dev, {names['prod']} in prod.\n{STACK['desc']}\n"
-            f"Templates: aws/cloudformation/templates/root.yaml and nested/ "
-            f"({len(res)} resources).",
-            "badge": "SAM",
+            "title": st["title"],
+            "sub": st["sub"].replace("stk-...-sls-<env>", "root, per env"),
+            "detail": f"{st['name'].format(root=root)}\n{st['desc']}\nTemplate: aws/cloudformation/"
+            f"{st['file']} ({len(mine)} resources; full list in the table below).",
+            "badge": "CFN",
             "bk": "info",
             "scene": "stacks",
         }
-    }
+    missing_files = files - {st["file"] for st in STACKS}
+    if missing_files:
+        err.append(f"stacks.py STACKS lacks a card for {sorted(missing_files)}")
     for oid, o in OTHER.items():
         kind = "ops" if o.get("zone") == "aws" else "client"
         nodes[oid] = {**o["slot"], "kind": kind, "icon": "cfn-stack", "scene": "stacks"}
         nodes[oid].update({k: o[k] for k in ("title", "sub", "detail")})
-    text = "\n".join(f.read_text(encoding="utf-8") for f in template_files(CFN_DIR.parents[1]))
+    text = "\n".join(f.read_text(encoding="utf-8") for f in template_files(REPO))
     edges: dict[str, Any] = {}
     for eid, link in LINKS.items():
         if link["check"] and link["check"] not in text:
@@ -216,26 +229,35 @@ def build_stacks(
         }
     steps: list[dict[str, Any]] = []
     lit: list[str] = []
-    for st in STEPS:
+    for step in STEPS:
         delta: dict[str, Any] = {
-            "title": st["title"],
-            "text": st["text"],
+            "title": step["title"],
+            "text": step["text"],
             "edges": dict.fromkeys(lit, "off"),
         }
-        delta["edges"].update(dict.fromkeys(st["edges"], "on"))
-        delta["flow"] = [st["edges"]]
-        delta["pulse"] = st["pulse"]
+        delta["edges"].update(dict.fromkeys(step["edges"], "on"))
+        if step["edges"]:
+            delta["flow"] = [step["edges"]]
+        delta["pulse"] = step["pulse"]
+        if step.get("prodBadges"):
+            delta["nodes"] = {
+                f"s_{st['id']}": {"badge": st["prod"], "bk": "warn"}
+                for st in STACKS
+                if st.get("prod")
+            }
+        elif steps and STEPS[len(steps) - 1].get("prodBadges"):
+            delta["nodes"] = {f"s_{st['id']}": {"badge": "CFN", "bk": "info"} for st in STACKS}
         steps.append(delta)
-        lit = st["edges"]
+        lit = step["edges"]
     scene = {
         "id": "stacks",
-        "tab": "9. Stacks",
+        "tab": "10. Stacks",
         "desc": (
-            "What is deployed: one SAM stack per environment, named in "
-            "aws/cloudformation/samconfig.toml, plus the "
-            "stack the SAM CLI manages. The dashed lines are what the stacks exchange through SSM "
-            "and parameters; "
-            "the table below lists every resource of the template."
+            "What is deployed: one CloudFormation root stack per environment (one AWS account "
+            "each) with four nested stacks, named in aws/cloudformation/templates/stacks.json. "
+            "The dashed "
+            "lines are the values passed between stacks and repositories; the table below lists "
+            "every resource of each template, with dev or prod names."
         ),
         "steps": steps,
         "late": [],
@@ -247,47 +269,48 @@ def build_stacks(
         err.append(f"stacks.py RESOURCES lacks {missing}: describe every resource of the templates")
     if extra:
         err.append(f"stacks.py RESOURCES names resources that are not in the templates: {extra}")
-    rows: list[dict[str, Any]] = []
-    for logical, body in res.items():
-        if logical not in RESOURCES:
-            continue
-        rtype = body["Type"]
-        desc, where = RESOURCES[logical]
-        icon = ICON_BY_TYPE.get(rtype)
-        if not icon:
-            err.append(f"{logical}: no icon for type {rtype}; add it to ICON_BY_TYPE")
-            continue
-        cond = body.get("Condition")
-        row: dict[str, Any] = {
-            "group": GROUP_BY_SERVICE.get(rtype.split("::")[1], rtype.split("::")[1]),
-            "icon": icon,
-            "logical": logical,
-            "type": rtype,
-            "desc": desc
-            + (f" Condition: {cond}." if cond else "")
-            + f" Template: {body['_file']}.",
-        }
-        name = resource_name(body.get("Properties", {}) or {}, stack, values)
-        if name:
-            row["name"] = name
-        if where:
-            row["node"] = where
-        rows.append(row)
-    order = list(dict.fromkeys(r["group"] for r in rows))
-    rows.sort(key=lambda r: order.index(r["group"]))
-    table = [
-        {
-            "id": f"stk-{STACK['id']}",
-            "title": STACK["title"],
-            "tool": "SAM",
-            "icon": "cfn-stack",
-            "name": stack,
-            "desc": STACK["desc"],
-            "node": nid,
-            "scene": "stacks",
-            "resources": rows,
-        }
-    ]
+    table: list[dict[str, Any]] = []
+    for st in STACKS:
+        rows: list[dict[str, Any]] = []
+        for logical, body in res.items():
+            if logical not in RESOURCES or body["_file"] != st["file"]:
+                continue
+            rtype = body["Type"]
+            desc, where = RESOURCES[logical]
+            icon = ICON_BY_TYPE.get(rtype)
+            if not icon:
+                err.append(f"{logical}: no icon for type {rtype}; add it to ICON_BY_TYPE")
+                continue
+            cond = body.get("Condition")
+            row: dict[str, Any] = {
+                "group": GROUP_BY_SERVICE.get(rtype.split("::")[1], rtype.split("::")[1]),
+                "icon": icon,
+                "logical": logical,
+                "type": rtype,
+                "desc": desc
+                + (f" {CONDITIONS.get(cond, 'Condition: ' + str(cond) + '.')}" if cond else ""),
+            }
+            name = resource_name(body.get("Properties", {}) or {}, root, values)
+            if name:
+                row["name"] = name
+            if where:
+                row["node"] = where
+            rows.append(row)
+        order = list(dict.fromkeys(r["group"] for r in rows))
+        rows.sort(key=lambda r: order.index(r["group"]))
+        table.append(
+            {
+                "id": f"stk-{st['id']}",
+                "title": st["title"],
+                "tool": "CFN",
+                "icon": "cfn-stack",
+                "name": st["name"].format(root=root),
+                "desc": f"{st['desc']} Template: aws/cloudformation/{st['file']}.",
+                "node": f"s_{st['id']}",
+                "scene": "stacks",
+                "resources": rows,
+            }
+        )
     return nodes, edges, scene, table
 
 
@@ -444,10 +467,9 @@ def render(repo: Path) -> tuple[bytes, list[str], str]:
     meta = {
         "title": "Calculator, serverless version: scenarios",
         "subtitle": (
-            "How a calculation, its history, a failure and a release travel through the SAM stack "
-            "of "
-            "aws/cloudformation. GitHub has no official AWS icon: a generic AWS icon is used and "
-            "named in its box."
+            "How a calculation, its history, a failure and a release travel through the root and "
+            "nested CloudFormation stacks of aws/cloudformation, in dev and in prod. GitHub has no "
+            "official AWS icon: a generic AWS icon is used and named in its box."
         ),
         "asOf": AS_OF,
         "source": SOURCES,

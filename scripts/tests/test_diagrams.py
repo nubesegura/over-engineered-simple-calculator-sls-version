@@ -12,7 +12,9 @@ DIAGRAMS = REPO / "scripts" / "diagrams"
 BUILDERS = {
     "workflows page": DIAGRAMS / "workflows" / "build.py",
     "architecture page": DIAGRAMS / "architecture" / "build.py",
+    "stacks map": DIAGRAMS / "stacks_map" / "build.py",
     "layers drawio": DIAGRAMS / "architect_layers.py",
+    "components drawio": DIAGRAMS / "architect_components.py",
 }
 
 
