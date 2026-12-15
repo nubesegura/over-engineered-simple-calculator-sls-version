@@ -17,7 +17,8 @@ SERVICES_DIR = AWS_ROOT / "src" / "services"
 CORE_DIR = AWS_ROOT / "src" / "calculator_core" / "src" / "calculator_core"
 BUILD_DIR = AWS_ROOT / ".build" / "lambdas"
 
-# A `calculator_core` folder inside a service directory is never copied: the core comes from its own package.
+# A `calculator_core` folder inside a service directory is never copied:
+# the core comes from its own package.
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", "calculator_core")
 
 

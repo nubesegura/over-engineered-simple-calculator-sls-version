@@ -1,7 +1,7 @@
 # Over-Engineered Simple Calculator (Serverless Version)
 
 ## Introduction
-A basic calculator built as an event-driven, serverless microservice architecture. The deployable backend runs on AWS and is provisioned as infrastructure as code, either with **Terraform** modules orchestrated by **Terragrunt** or with an **AWS SAM** template. The repository has one root per cloud: `aws/` and `azure/`.
+A basic calculator built as an event-driven, serverless microservice architecture. The deployable backend runs on AWS and is provisioned as infrastructure as code with **AWS CloudFormation** (AWS SAM for the packaging): one root stack per environment with four nested stacks. The **Terraform** modules orchestrated by **Terragrunt** stay in the repository and are validated offline only; nothing deploys them. The repository has one root per cloud: `aws/` and `azure/`.
 
 It is a demonstration project for industry best practices: if you can do it with a calculator, you can do it with any other project.
 
@@ -22,32 +22,34 @@ Why "over-engineered"? Because computing `1 + 1` uses:
 3. **Queue decoupling**: an EventBridge rule delivers the events to **Amazon SQS** (with a dead-letter queue and an alarm).
 4. **Serverless persistence**: the `history-writer` Lambda reads the queue in batches and stores each calculation in an **Amazon DynamoDB** table (on-demand, encrypted with a customer managed KMS key) with an idempotent conditional write. `history-reader` serves the newest-first history from a global secondary index.
 5. **Hexagonal architecture**: isolated Python packages `aws/src/calculator_core/` and `azure/src/calculator_core/` keep domain and use cases independent of cloud adapters, enforced by import-linter.
-6. **Protected API**: API Gateway REST with an Amazon Cognito user pool authorizer on every method (plus a claims check in the Lambdas), a custom domain with TLS 1.2 in prod, and AWS WAF in prod.
-7. **Multiple environments & Multi-Region ready (DRY)**: `dev` and `prod`, structured with `_global/` and active region `us-east-2/`. `aws/terraform/environments/common/` is the single source of unit configuration.
-8. **Two IaC engines**: deployable with **Terragrunt** or with native **AWS SAM** (`aws/cloudformation/`), selected per environment by `IAC_TOOL`.
+6. **Protected API**: API Gateway REST with an Amazon Cognito user pool authorizer on every method (plus a claims check in the Lambdas), a custom domain with TLS 1.2, and an optional regional AWS WAF web ACL association in prod (see [docs/technical.md](docs/technical.md)).
+7. **Multiple environments**: `dev` and `prod`, each in its own AWS account, with one parameter file per environment under `aws/cloudformation/parameters/`.
+8. **Root and nested stacks**: `security` (KMS), `messaging` (EventBridge, SNS, SQS), `data` (DynamoDB) and `app` (Lambda, API Gateway), deployed as one reviewed change set by `aws/scripts/cfn_deploy.py`. Each function has its own least-privilege IAM role.
 
 ## Prerequisites
 
-- An AWS account per environment and permissions to create IAM, Lambda, API Gateway, DynamoDB, SQS, SNS, EventBridge, KMS, ACM, Route 53, WAF and AWS Backup resources.
-- [Terraform](https://developer.hashicorp.com/terraform/install) 1.16 and [Terragrunt](https://terragrunt.gruntwork.io/) 1.1 (the versions pinned in `.github/workflows`).
-- [Python 3.14](https://www.python.org/downloads/) (the Terragrunt hooks package the Lambdas and build the dependency layer locally).
-- AWS credentials for the target account.
+- An AWS account per environment with the account baseline (permissions boundary, deploy role for GitHub OIDC), the SAM artifacts bucket published in SSM (`/addons/org/sam-artifacts/bucket-name`) and the API certificate published by the shared-resources repository (`/oecalc/<env>/api-certificate-arn`). The deploy checks them first and stops with the next step when one is missing.
+- [Python 3.14](https://www.python.org/downloads/) (the scripts in `aws/scripts` build the dependency layer and the function packages, and run the deployment).
+- AWS SAM CLI and the script dependencies, installed from the hash-locked files in `aws/scripts/locks` (`requirements-sam.txt`, `requirements-runtime.txt`).
+- AWS credentials for the target account (only for a manual deployment).
+- Optional, only to validate the Terraform tree offline: [Terraform](https://developer.hashicorp.com/terraform/install) 1.16 and [Terragrunt](https://terragrunt.gruntwork.io/) 1.1 (the versions pinned in `.github/workflows`).
 
 ## Deployment
 
 ### With GitHub Actions (recommended)
-The workflows follow gitflow: a push to `develop` deploys `dev` and to `main` deploys `prod`. A push deploys only when the repository variable `DEPLOY_ON_PUSH` is `true` (otherwise a push runs nothing); a manual run of the workflow always deploys, after CI passes. Each GitHub environment needs:
+The workflows follow gitflow: a push to `develop` deploys `dev` and to `main` deploys `prod`. A push deploys only when the repository variable `DEPLOY_ON_PUSH` is `true` (otherwise a push runs nothing); a manual run of the workflow always runs CI and then deploys. Deploy DEV can also be started in the mode `review-only`: it builds the change set, checks it and deletes it without executing anything. Prod is refused until the `prod` environment variable `PROD_NESTED_POLICY_REHEARSAL` is `passed` (see [docs/technical.md](docs/technical.md)). Each GitHub environment needs:
 
 | Name | Type | Purpose |
 |------|------|---------|
 | `ROLE_ARN` | Secret | Role assumed through OIDC in the environment's account |
-| `COGNITO_USER_POOL_ID` | Variable | ID of the environment's Cognito user pool (format `<region>_<alphanumeric>`, same region as the API). The deployment fails if it is empty or malformed |
+| `COGNITO_USER_POOL_ID` | Variable | ID of the environment's Cognito user pool (format `<region>_<alphanumeric>`, same region as the API). The deployment fails if it is empty |
 | `COGNITO_APP_CLIENT_ID` | Variable | ID of the Cognito app client the web page uses; it is the expected audience (`aud`) of the ID token |
-| `AWS_REGION` | Variable | Region of the environment (must match `env.hcl`) |
+| `AWS_REGION` | Variable | Region of the environment; the stacks and scripts are fixed to `us-east-2` and the deploy rejects any other value |
 | `AWS_ACCOUNT_ID` | Secret | Account the role must belong to |
 | `SUPPORT_EMAIL` | Secret | Recipient of the alarms and internal error alerts |
-| `ROUTE53_ZONE_ID` | Variable | Hosted zone of the custom domain (only where `env.hcl` sets `api_domain_name`, i.e. dev and prod; each zone lives in that environment's account) |
-| `IAC_TOOL` | Variable | IaC deployment tool: `terraform` (executes Terragrunt) or `cloudformation` (executes AWS SAM) |
+| `IAC_TOOL` | Variable (optional) | Defaults to `cloudformation`, the only deploy tool; any other value stops the workflow before any AWS call |
+
+Repository-level variables: `DEPLOY_ON_PUSH` (`true` to deploy on push) `RUN_CI_ON_GITHUB` (`false` skips the CI jobs started by pushes and pull requests; see [docs/technical.md](docs/technical.md)) and `SKIP_SNYK` (`false` turns on the Snyk job of the security scan; unset skips it). `PROD_NESTED_POLICY_REHEARSAL` is a variable of the `prod` environment only. The DNS records of the API host name belong to the shared-resources repository, so no hosted zone value is needed here.
 
 The user pool is not created in this repository. Both Cognito values come from the **webpage repository** deployment: copy them from the summary of that deployment into the same GitHub environment (`dev` or `prod`) here. There is no region variable: the pool must live in the same region and account as this API.
 
@@ -62,30 +64,35 @@ The ecs project uses the same two variable names (`COGNITO_USER_POOL_ID`, `COGNI
 
 ### By hand
 
-#### Option A: Terraform / Terragrunt
-1. Create `aws/terraform/environments/<env>/secrets.yml` (it is git-ignored) with the values the workflow would pass:
-   ```yaml
-   SUPPORT_EMAIL: "you@example.com"
-   COGNITO_USER_POOL_ID: "<user pool id>"
-   COGNITO_APP_CLIENT_ID: "<app client id>"
-   ROUTE53_ZONE_ID: "<hosted zone id>"   # dev and prod only
-   ```
-2. With credentials for the environment's account:
-   ```bash
-   cd aws/terraform/environments/dev/us-east-2
-   terragrunt run --all plan
-   terragrunt run --all apply
-   ```
-   Terragrunt creates the state bucket `bckt-<region>-tf-state-<env>-<account>` on first use.
-
-#### Option B: AWS SAM (CloudFormation)
+#### CloudFormation (the deploy path)
+With credentials for the environment's account (session of one hour at most), from the repository root:
 ```bash
-cd aws/cloudformation
-sam build --cached --parallel
-sam deploy --config-env dev
+export COGNITO_USER_POOL_ID="<user pool id>" COGNITO_APP_CLIENT_ID="<app client id>" SUPPORT_EMAIL="<alert address>"
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r aws/scripts/locks/requirements-runtime.txt
+# SAM CLI pins its own boto3: install it in a second venv and put only its `sam` executable on PATH
+python -m venv .venv/sam && .venv/sam/bin/pip install --require-hashes -r aws/scripts/locks/requirements-sam.txt
+mkdir -p .venv/sam-bin && ln -sf "$PWD/.venv/sam/bin/sam" .venv/sam-bin/sam && export PATH="$PWD/.venv/sam-bin:$PATH"
+python aws/scripts/cfn_build.py --env dev                     # function packages, layer, built templates, digest
+python aws/scripts/front_checks.py --env dev --bucket         # boundary, old layout, artifacts bucket (read-only)
+python aws/scripts/cfn_deploy.py deploy --env dev --review-only   # change set + guard, nothing executed
+python aws/scripts/cfn_deploy.py deploy --env dev             # reviewed change set, execution, post-deploy checks
+python aws/scripts/smoke_test.py --domain <api domain> --regional-domain <regional domain>
 ```
+Deploy modes: `deploy` (default) and `--review-only` (dev only). The deploy script:
+1. checks that the certificate parameter exists;
+2. assembles the parameters (`aws/cloudformation/parameters/<env>-us-east-2.json` plus the three run-time values) and the five stack tags;
+3. packages with `sam build` and `sam package` into the artifacts bucket under `<repository>/<env>`;
+4. creates one root change set that includes the nested change sets, checks each nested template against the packaged one, and runs the guard, which refuses any replacement or removal outside a short closed list of generated resources (new layer, function and API deployment versions);
+5. executes the root change set and, in prod, sets the root stack policy, the nested stack policies of `DataStack` and `SecurityStack` and termination protection, each read back;
+6. checks that the `live` alias of every function equals `$LATEST` and, in prod, the web ACL association of the stage; it hands `ApiBaseUrl` and `ApiRegionalDomainName` to the smoke test.
 
-3. The `api_base_url` output of `edge/api` (or SAM stack output) is the base URL: the custom domain in dev (`https://api.over-engineered-simple-calculator.dev.nube-segura.com/api/sls/v1`) and prod (`https://api.over-engineered-simple-calculator.nube-segura.com/api/sls/v1`). The same API also answers on the neutral prefix `/api/v1` (replace `/api/sls/v1` with `/api/v1`); both are checked by the smoke test. The certificate and host name records of the custom domain are owned by the shared-resources repository: deploy it first (see [docs/technical.md](docs/technical.md)).
+Dev recovers a failed first create (`ROLLBACK_COMPLETE`) by deleting and creating the stack again; prod stops and asks for the owner (see [docs/technical.md](docs/technical.md)).
+
+The `ApiBaseUrl` output of the root stack is the base URL: the custom domain in dev (`https://api.over-engineered-simple-calculator.dev.nube-segura.com/api/sls/v1`) and prod (`https://api.over-engineered-simple-calculator.nube-segura.com/api/sls/v1`). The same API also answers on the neutral prefix `/api/v1` (replace `/api/sls/v1` with `/api/v1`); the smoke test checks the custom domain with an unauthenticated request (it must answer 401) and a preflight request (it must carry the CORS header). The certificate and host name records of the custom domain are owned by the shared-resources repository: deploy it first (see [docs/technical.md](docs/technical.md)).
+
+#### Terraform (offline validation only)
+The Terraform and Terragrunt tree under `aws/terraform/` is not a deploy path. CI runs `terraform fmt`, `terragrunt hcl fmt`, the tag and state checks and `terraform validate` on every module, without credentials.
 
 ## Using the API
 
@@ -131,14 +138,14 @@ The response includes `next_cursor`; pass it as `cursor` to get the next page.
 
 ## Cost and cleanup
 
-Everything is billed per use. The fixed cost is a few USD per month per environment (KMS key, CloudWatch alarms), plus WAF and AWS Backup in prod. To remove an environment:
+Everything is billed per use. The fixed cost is a few USD per month per environment (KMS key, CloudWatch alarms), plus point-in-time recovery, Contributor Insights and X-Ray in prod. To remove the dev environment use the workflow below or, by hand with the dev account credentials:
 
 ```bash
-cd aws/terraform/environments/dev/us-east-2
-terragrunt run --all -- destroy
+python aws/scripts/cfn_deploy.py destroy --env dev --mode plan      # lists the stacks, changes nothing
+python aws/scripts/cfn_deploy.py destroy --env dev --mode destroy   # deletes the root stack and its nested stacks
 ```
 
-In prod the history table has deletion protection: set `table_deletion_protection` to `false` in `env.hcl` and apply before destroying.
+Prod is never destroyed by the scripts or the workflows: the history table has deletion protection, and the stack has termination protection and stack policies.
 
 ## Destroying the dev environment
 
@@ -146,8 +153,8 @@ The manual workflow **Destroy DEV** (`.github/workflows/destroy-dev.yml`) tears 
 
 1. Run it from the `develop` branch (Actions, Destroy DEV, Run workflow). The default mode is **plan**: it lists what would be destroyed and touches nothing.
 2. Read the summary of the run. To destroy, run it again with mode **destroy** and type the name of this repository in `confirm`.
-3. It uses the `dev` GitHub environment and the dev AWS account only; the account is verified before anything runs. There is no destroy workflow for `prod`.
+3. It uses the `dev` GitHub environment and the dev AWS account only; the account is verified before anything runs. There is no destroy workflow for `prod`. After a destroy it checks that nothing of the repository is left; the retained versions of the dependency layer and the KMS key pending deletion (7 days) are listed as expected leftovers.
 
-Teardown order across the repositories: the backends (`ecs`, `sls`) first, then the web page (`webpage`), then `shared-resources` (certificate and DNS of the API). The Terraform state bucket and the GitHub variables and secrets are not removed.
+Teardown order across the repositories: the backends (`ecs`, `sls`) first, then the web page (`webpage`), then `shared-resources` (certificate and DNS of the API). The package objects in the artifacts bucket and the GitHub variables and secrets are not removed.
 
 Notes: the history table of dev is deleted with its data (dev has no deletion protection and no point-in-time recovery).

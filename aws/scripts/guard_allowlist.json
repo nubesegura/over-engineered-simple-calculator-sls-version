@@ -1,0 +1,24 @@
+{
+  "description": "Closed allow-list of the change set guard (design section 5). It applies to the nested stack named in scope only. A Remove passes when an Add of the same type and the same id prefix (the id without its 10 hex suffix) is in the same change set. A replacement entry lets one stateless resource be replaced in place (Modify with Replacement True); its Remove is never allowed.",
+  "scope": "AppStack",
+  "pairedRemovals": [
+    {
+      "type": "AWS::Lambda::LayerVersion",
+      "idPattern": "^BaseLayer[0-9a-f]{10}$"
+    },
+    {
+      "type": "AWS::ApiGateway::Deployment",
+      "idPattern": "^CalculatorApiDeployment[0-9a-f]{10}$"
+    },
+    {
+      "type": "AWS::Lambda::Version",
+      "idPattern": "^(CalcAdd|CalcSub|CalcMul|CalcDiv|HistoryWriter|HistoryReader)FunctionVersion[0-9a-f]{10}$"
+    }
+  ],
+  "replacements": [
+    {
+      "type": "AWS::WAFv2::WebACLAssociation",
+      "idPattern": "^ApiWebAclAssociation$"
+    }
+  ]
+}

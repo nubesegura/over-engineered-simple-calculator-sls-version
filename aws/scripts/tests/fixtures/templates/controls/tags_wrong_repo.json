@@ -1,0 +1,10 @@
+{
+  "Parameters": {"EnvironmentType": "dev"},
+  "Tags": {
+    "team-owner": "team",
+    "project-name": "project",
+    "app-name": "app",
+    "repo-name": "another-repository",
+    "env-type": "dev"
+  }
+}

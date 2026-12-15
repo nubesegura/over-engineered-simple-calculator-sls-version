@@ -1,0 +1,27 @@
+{
+  "description": "Remove of a version with no Add",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcAddFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      }
+    ]
+  }
+}

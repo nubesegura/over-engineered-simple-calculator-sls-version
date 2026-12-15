@@ -190,4 +190,92 @@ RESOURCES: dict[str, tuple[str, str]] = {
         "Publishes the regional hosted zone of the custom domain for shared-resources.",
         "e_p2",
     ),
+    "SecurityStack": (
+        "Nested stack security (templates/nested/security.yaml), created by the root stack.",
+        "",
+    ),
+    "MessagingStack": (
+        "Nested stack messaging (templates/nested/messaging.yaml), created by the root stack.",
+        "",
+    ),
+    "DataStack": ("Nested stack data (templates/nested/data.yaml), created by the root stack.", ""),
+    "AppStack": ("Nested stack app (templates/nested/app.yaml), created by the root stack.", ""),
+    "HistoryDlqPolicy": (
+        "The calculation-performed rule may send dead letters; plain HTTP is denied.",
+        "",
+    ),
+    "AlertsDlqNotEmptyAlarm": (
+        "Alarm to the errors topic when the alerts DLQ holds a message.",
+        "",
+    ),
+    "HistoryDlqNotEmptyAlarm": (
+        "Alarm to the errors topic when the history DLQ holds a message.",
+        "",
+    ),
+    "HistoryReadThrottlesAlarm": (
+        "Alarm to the errors topic on any read throttle of the history table.",
+        "",
+    ),
+    "HistoryWriteThrottlesAlarm": (
+        "Alarm to the errors topic on any write throttle of the history table.",
+        "",
+    ),
+    "HistoryByOccurredAtReadThrottlesAlarm": (
+        "Alarm to the errors topic on any read throttle of the by-occurred-at index.",
+        "",
+    ),
+    "HistoryByOccurredAtWriteThrottlesAlarm": (
+        "Alarm to the errors topic on any write throttle of the by-occurred-at index.",
+        "",
+    ),
+    "CalcAddLogGroup": ("Log group of calc-add, retention LogRetentionDays.", ""),
+    "CalcAddRole": ("Execution role of calc-add, with the baseline permissions boundary.", ""),
+    "CalcAddErrorsAlarm": ("Alarm to the errors topic on any error of calc-add.", ""),
+    "CalcAddThrottlesAlarm": ("Alarm to the errors topic on any throttle of calc-add.", ""),
+    "CalcSubLogGroup": ("Log group of calc-sub, retention LogRetentionDays.", ""),
+    "CalcSubRole": ("Execution role of calc-sub, with the baseline permissions boundary.", ""),
+    "CalcSubErrorsAlarm": ("Alarm to the errors topic on any error of calc-sub.", ""),
+    "CalcSubThrottlesAlarm": ("Alarm to the errors topic on any throttle of calc-sub.", ""),
+    "CalcMulLogGroup": ("Log group of calc-mul, retention LogRetentionDays.", ""),
+    "CalcMulRole": ("Execution role of calc-mul, with the baseline permissions boundary.", ""),
+    "CalcMulErrorsAlarm": ("Alarm to the errors topic on any error of calc-mul.", ""),
+    "CalcMulThrottlesAlarm": ("Alarm to the errors topic on any throttle of calc-mul.", ""),
+    "CalcDivLogGroup": ("Log group of calc-div, retention LogRetentionDays.", ""),
+    "CalcDivRole": ("Execution role of calc-div, with the baseline permissions boundary.", ""),
+    "CalcDivErrorsAlarm": ("Alarm to the errors topic on any error of calc-div.", ""),
+    "CalcDivThrottlesAlarm": ("Alarm to the errors topic on any throttle of calc-div.", ""),
+    "HistoryWriterLogGroup": ("Log group of history-writer, retention LogRetentionDays.", ""),
+    "HistoryWriterRole": (
+        "Execution role of history-writer, with the baseline permissions boundary.",
+        "",
+    ),
+    "HistoryWriterErrorsAlarm": ("Alarm to the errors topic on any error of history-writer.", ""),
+    "HistoryWriterThrottlesAlarm": (
+        "Alarm to the errors topic on any throttle of history-writer.",
+        "",
+    ),
+    "HistoryReaderLogGroup": ("Log group of history-reader, retention LogRetentionDays.", ""),
+    "HistoryReaderRole": (
+        "Execution role of history-reader, with the baseline permissions boundary.",
+        "",
+    ),
+    "HistoryReaderErrorsAlarm": ("Alarm to the errors topic on any error of history-reader.", ""),
+    "HistoryReaderThrottlesAlarm": (
+        "Alarm to the errors topic on any throttle of history-reader.",
+        "",
+    ),
+    "ApiAccessLogGroup": ("Access log group of the REST API, retention LogRetentionDays.", ""),
+    "ApiExecutionLogGroup": (
+        "Execution log group of the REST API stage, retention LogRetentionDays.",
+        "",
+    ),
+    "ApiWebAclAssociation": (
+        "Associates the regional web ACL of WebAclArn with the API stage.",
+        "",
+    ),
+    "Api5xxAlarm": ("Alarm to the errors topic on any 5XX answer of the API stage.", ""),
+    "Api4xxAlarm": (
+        "Alarm to the errors topic when the API stage answers more than 300 4XX in 5 minutes.",
+        "",
+    ),
 }

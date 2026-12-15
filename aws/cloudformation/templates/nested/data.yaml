@@ -1,0 +1,189 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Data layer - history table with throttle alarms
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment stage (dev or prod)
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  StrippedRegion:
+    Type: String
+    Description: Normalized region string for resource naming (e.g. useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  KmsKeyId:
+    Type: String
+    Description: Id of the customer managed key that encrypts the table
+
+  TablePointInTimeRecovery:
+    Type: String
+    Description: Enable point-in-time recovery on the history table
+    AllowedValues: ["true", "false"]
+
+  TableDeletionProtection:
+    Type: String
+    Description: Enable deletion protection on the history table
+    AllowedValues: ["true", "false"]
+
+  TableContributorInsights:
+    Type: String
+    Description: Enable Contributor Insights on the history table and its by-occurred-at index
+    AllowedValues: ["true", "false"]
+
+  AlarmTopicArn:
+    Type: String
+    Description: SNS topic ARN notified by the throttle alarms
+
+Conditions:
+  IsTablePitrEnabled: !Equals [!Ref TablePointInTimeRecovery, "true"]
+  IsTableDeletionProtectionEnabled: !Equals [!Ref TableDeletionProtection, "true"]
+  IsTableContributorInsightsEnabled: !Equals [!Ref TableContributorInsights, "true"]
+
+Resources:
+  HistoryTable:
+    Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_28
+            comment: DDB-01 and DDB-10-PITR - point-in-time recovery is a prod-only control driven by TablePointInTimeRecovery (the root ProdInvariants rule requires it in prod); dev stays cheap and recreatable
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "tb-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: record_type
+          AttributeType: S
+        - AttributeName: occurred_at_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: by-occurred-at
+          KeySchema:
+            - AttributeName: record_type
+              KeyType: HASH
+            - AttributeName: occurred_at_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+          ContributorInsightsSpecification:
+            Enabled: !If [IsTableContributorInsightsEnabled, true, false]
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref KmsKeyId
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsTablePitrEnabled, true, false]
+      DeletionProtectionEnabled: !If [IsTableDeletionProtectionEnabled, true, false]
+      ContributorInsightsSpecification:
+        Enabled: !If [IsTableContributorInsightsEnabled, true, false]
+
+  # Throttle alarms: any throttled request in a 60 s window notifies the alerts topic.
+  # A throttled index also throttles table writes, so each index has its own pair.
+  HistoryReadThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-read-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "ReadThrottleEvents on ${HistoryTable}"
+      Namespace: AWS/DynamoDB
+      MetricName: ReadThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref HistoryTable
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryWriteThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-write-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "WriteThrottleEvents on ${HistoryTable}"
+      Namespace: AWS/DynamoDB
+      MetricName: WriteThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref HistoryTable
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryByOccurredAtReadThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-by-occurred-at-read-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "ReadThrottleEvents on ${HistoryTable} (index by-occurred-at)"
+      Namespace: AWS/DynamoDB
+      MetricName: ReadThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref HistoryTable
+        - Name: GlobalSecondaryIndexName
+          Value: by-occurred-at
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryByOccurredAtWriteThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-by-occurred-at-write-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "WriteThrottleEvents on ${HistoryTable} (index by-occurred-at)"
+      Namespace: AWS/DynamoDB
+      MetricName: WriteThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref HistoryTable
+        - Name: GlobalSecondaryIndexName
+          Value: by-occurred-at
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+Outputs:
+  HistoryTableName:
+    Description: Name of the history table
+    Value: !Ref HistoryTable
+
+  HistoryTableArn:
+    Description: ARN of the history table
+    Value: !GetAtt HistoryTable.Arn

@@ -1,0 +1,35 @@
+{
+  "description": "A pair that is allowed in AppStack is refused in DataStack",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "DataStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-DataStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-DataStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "BaseLayeraaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::LayerVersion"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "BaseLayerbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::LayerVersion"
+        }
+      }
+    ]
+  }
+}

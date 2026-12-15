@@ -1,0 +1,43 @@
+{
+  "description": "Route change: new method and new deployment",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcPowMethod",
+          "ResourceType": "AWS::ApiGateway::Method"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalculatorApiDeploymentaaaaaaaaaa",
+          "ResourceType": "AWS::ApiGateway::Deployment"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalculatorApiDeploymentbbbbbbbbbb",
+          "ResourceType": "AWS::ApiGateway::Deployment"
+        }
+      }
+    ]
+  }
+}

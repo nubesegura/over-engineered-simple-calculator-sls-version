@@ -1,0 +1,1246 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Application stack of the sls calculator: shared dependency layer, six Lambda
+  functions with their roles, log groups, live aliases and alarms.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment stage (dev or prod)
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  StrippedRegion:
+    Type: String
+    Description: Normalized region string for resource naming (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  CognitoUserPoolId:
+    Type: String
+    Description: Id of the Cognito user pool that authorizes the API (not a secret)
+    AllowedPattern: ^[A-Za-z0-9_-]+$
+
+  ApiDomainName:
+    Type: String
+    Description: Custom domain name of the REST API (required, the execute-api endpoint is disabled)
+    AllowedPattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+
+  StageName:
+    Type: String
+    Description: Name of the API stage
+    AllowedValues: [dev, prod]
+
+  ApiThrottlingRateLimit:
+    Type: Number
+    Description: Steady-state requests per second allowed on every method
+    MinValue: 1
+
+  ApiThrottlingBurstLimit:
+    Type: Number
+    Description: Burst of requests allowed on every method
+    MinValue: 1
+
+  WebAclArn:
+    Type: String
+    Description: Regional web ACL provided by the account baseline; empty when none exists
+    Default: ""
+    AllowedPattern: ^$|^arn:aws:wafv2:us-east-2:[0-9]{12}:regional/webacl/.+$
+
+  CognitoAppClientId:
+    Type: String
+    Description: App client id of the Cognito user pool, audience of the ID token (not a secret)
+    AllowedPattern: ^[A-Za-z0-9]+$
+
+  CorsAllowOrigin:
+    Type: String
+    Description: Allowed CORS origin header value
+
+  EnableXRay:
+    Type: String
+    Description: Enable X-Ray active tracing (true or false)
+    AllowedValues: ["true", "false"]
+
+  PermissionsBoundaryName:
+    Type: String
+    Description: Name of the baseline IAM permissions boundary policy attached to every role
+    AllowedPattern: ^iamp-[a-z0-9]+-baseline-boundary-org$
+
+  EventBusName:
+    Type: String
+    Description: Name of the main event bus (from the messaging stack)
+
+  HistoryTableName:
+    Type: String
+    Description: Name of the history table (from the data stack)
+
+  HistoryQueueName:
+    Type: String
+    Description: Name of the history queue (from the messaging stack)
+
+  KmsKeyArn:
+    Type: String
+    Description: ARN of the main customer managed key (from the security stack)
+
+  LogRetentionDays:
+    Type: Number
+    Description: Retention in days of the function log groups
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+
+  AlarmTopicArn:
+    Type: String
+    Description: ARN of the alerts topic notified by the alarms (from the messaging stack)
+
+Conditions:
+  IsProd: !Equals [!Ref EnvironmentType, prod]
+  HasWebAcl: !Not [!Equals [!Ref WebAclArn, ""]]
+  IsTracingEnabled: !Equals [!Ref EnableXRay, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures: [arm64]
+    MemorySize: 256
+    Handler: handler.handler
+    AutoPublishAlias: live
+    AutoPublishAliasAllProperties: true
+    Tracing: !If [IsTracingEnabled, Active, PassThrough]
+    Layers:
+      - !Ref BaseLayer
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref EnvironmentType
+        CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+        COGNITO_APP_CLIENT_ID: !Ref CognitoAppClientId
+        EVENT_PUBLISHER: eventbridge
+        EVENT_BUS_NAME: !Ref EventBusName
+        ERROR_NOTIFIER: eventbridge
+        POWERTOOLS_TRACE_DISABLED: !If [IsTracingEnabled, "false", "true"]
+        # Placeholder: the build step replaces it with the digest of the resolved
+        # function settings, so a parameter-only change publishes a new version.
+        CONFIG_DIGEST: CONFIG_DIGEST_PLACEHOLDER
+
+Resources:
+  BaseLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub "lyr-${StrippedRegion}-${Context}-base-${EnvironmentType}"
+      Description: Pinned common dependencies
+      ContentUri: ../../../.build/layers/base
+      CompatibleRuntimes:
+        - python3.14
+      CompatibleArchitectures:
+        - arm64
+      RetentionPolicy: Retain
+      PublishLambdaVersion: true
+
+  CalcAddLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-calc-add-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  CalcSubLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-calc-sub-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  CalcMulLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-calc-mul-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  CalcDivLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-calc-div-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  HistoryWriterLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-history-writer-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  HistoryReaderLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-history-reader-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    # No customer managed key on log groups: the service-managed key is enough for these logs (control CW-07).
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/apig-${StrippedRegion}-${Context}-${EnvironmentType}/access"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiExecutionLogGroup:
+    Type: AWS::Logs::LogGroup
+    # The name is fixed by API Gateway: API-Gateway-Execution-Logs_<api id>/<stage>.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: Log groups use the service key by design (control CW-07)
+    Properties:
+      LogGroupName: !Sub "API-Gateway-Execution-Logs_${CalculatorApi}/${StageName}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  CalculatorApi:
+    Type: AWS::Serverless::Api
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_120
+            comment: APIGW-CKV-SKIPS - cache cost is above the approved cost ceilings (Terraform has none)
+          - id: CKV_AWS_73
+            comment: APIGW-CKV-SKIPS - tracing is driven by EnableXRay and enforced in prod by ProdInvariants
+    Properties:
+      Name: !Sub "apig-${StrippedRegion}-${Context}-${EnvironmentType}"
+      StageName: !Ref StageName
+      OpenApiVersion: "3.0"
+      DisableExecuteApiEndpoint: true
+      EndpointConfiguration:
+        Type: REGIONAL
+      TracingEnabled: !If [IsTracingEnabled, true, false]
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: !Sub "'${CorsAllowOrigin}'"
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${CognitoUserPoolId}"
+            Identity:
+              Header: Authorization
+      Models:
+        CalculationRequest:
+          type: object
+          required:
+            - a
+            - b
+          properties:
+            a: {}
+            b: {}
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowOrigin}'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"$context.error.responseType","message":$context.error.messageString,"request_id":"$context.requestId"}}'
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowOrigin}'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"$context.error.responseType","message":$context.error.messageString,"request_id":"$context.requestId"}}'
+        BAD_REQUEST_BODY:
+          StatusCode: "400"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowOrigin}'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"VALIDATION_ERROR","message":$context.error.validationErrorString,"request_id":"$context.requestId"}}'
+      AccessLogSetting:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","responseLength":"$context.responseLength","integrationStatus":"$context.integrationStatus","integrationLatency":"$context.integrationLatency","errorMessage":"$context.error.message","sub":"$context.authorizer.claims.sub","wafResponseCode":"$context.wafResponseCode"}'
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          LoggingLevel: "ERROR"
+          DataTraceEnabled: false
+          MetricsEnabled: true
+          ThrottlingRateLimit: !Ref ApiThrottlingRateLimit
+          ThrottlingBurstLimit: !Ref ApiThrottlingBurstLimit
+
+  ApiCustomDomain:
+    Type: AWS::ApiGateway::DomainName
+    Properties:
+      DomainName: !Ref ApiDomainName
+      RegionalCertificateArn: !Sub "{{resolve:ssm:/${Context}/${EnvironmentType}/api-certificate-arn}}"
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+      SecurityPolicy: TLS_1_2
+
+  ApiBasePathMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Properties:
+      DomainName: !Ref ApiCustomDomain
+      RestApiId: !Ref CalculatorApi
+      Stage: !Ref StageName
+    DependsOn: CalculatorApiStage
+
+  TargetDnsNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Context}/${EnvironmentType}/api-backends/sls/dns-name"
+      Description: Regional domain name of the sls API custom domain
+      Type: String
+      Value: !GetAtt ApiCustomDomain.RegionalDomainName
+
+  TargetHostedZoneIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Context}/${EnvironmentType}/api-backends/sls/hosted-zone-id"
+      Description: Regional hosted zone id of the sls API custom domain
+      Type: String
+      Value: !GetAtt ApiCustomDomain.RegionalHostedZoneId
+
+  # Only the association: the web ACL itself belongs to the account baseline.
+  ApiWebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Condition: HasWebAcl
+    Properties:
+      ResourceArn: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${CalculatorApi}/stages/${CalculatorApiStage}"
+      WebACLArn: !Ref WebAclArn
+
+  CalcAddRole:
+    Type: AWS::IAM::Role
+    # Explicit execution role (one per function, least privilege). X-Ray actions have no resource type, so * is the only scope.
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-calc-add-${EnvironmentType}"
+      Description: !Sub "Execution role of the calc-add function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-calc-add-${EnvironmentType}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CalcAddLogGroup.Arn
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${EventBusName}"
+
+  CalcAddFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_115
+            comment: LMB-CKV-SKIPS - throttles alarm instead of reserved concurrency (same as Terraform)
+          - id: CKV_AWS_116
+            comment: LMB-CKV-SKIPS - invoked synchronously through the API, no dead-letter queue applies
+          - id: CKV_AWS_117
+            comment: LMB-CKV-SKIPS - no private resources, no VPC
+          - id: CKV_AWS_173
+            comment: LMB-CKV-SKIPS - environment variables hold names and ids only, AWS managed encryption
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-add-${EnvironmentType}"
+      CodeUri: ../../../.build/lambdas/calc-add
+      Timeout: 5
+      LoggingConfig:
+        LogGroup: !Ref CalcAddLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          SERVICE_NAME: calc-add
+          POWERTOOLS_SERVICE_NAME: calc-add
+      Role: !GetAtt CalcAddRole.Arn
+      Events:
+        PostAdd:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /add
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostAddV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/add
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostAddSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/add
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+
+  CalcSubRole:
+    Type: AWS::IAM::Role
+    # Explicit execution role (one per function, least privilege). X-Ray actions have no resource type, so * is the only scope.
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-calc-sub-${EnvironmentType}"
+      Description: !Sub "Execution role of the calc-sub function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-calc-sub-${EnvironmentType}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CalcSubLogGroup.Arn
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${EventBusName}"
+
+  CalcSubFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_115
+            comment: LMB-CKV-SKIPS - throttles alarm instead of reserved concurrency (same as Terraform)
+          - id: CKV_AWS_116
+            comment: LMB-CKV-SKIPS - invoked synchronously through the API, no dead-letter queue applies
+          - id: CKV_AWS_117
+            comment: LMB-CKV-SKIPS - no private resources, no VPC
+          - id: CKV_AWS_173
+            comment: LMB-CKV-SKIPS - environment variables hold names and ids only, AWS managed encryption
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-sub-${EnvironmentType}"
+      CodeUri: ../../../.build/lambdas/calc-sub
+      Timeout: 5
+      LoggingConfig:
+        LogGroup: !Ref CalcSubLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          SERVICE_NAME: calc-sub
+          POWERTOOLS_SERVICE_NAME: calc-sub
+      Role: !GetAtt CalcSubRole.Arn
+      Events:
+        PostSub:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /sub
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostSubV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/sub
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostSubSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/sub
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+
+  CalcMulRole:
+    Type: AWS::IAM::Role
+    # Explicit execution role (one per function, least privilege). X-Ray actions have no resource type, so * is the only scope.
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-calc-mul-${EnvironmentType}"
+      Description: !Sub "Execution role of the calc-mul function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-calc-mul-${EnvironmentType}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CalcMulLogGroup.Arn
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${EventBusName}"
+
+  CalcMulFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_115
+            comment: LMB-CKV-SKIPS - throttles alarm instead of reserved concurrency (same as Terraform)
+          - id: CKV_AWS_116
+            comment: LMB-CKV-SKIPS - invoked synchronously through the API, no dead-letter queue applies
+          - id: CKV_AWS_117
+            comment: LMB-CKV-SKIPS - no private resources, no VPC
+          - id: CKV_AWS_173
+            comment: LMB-CKV-SKIPS - environment variables hold names and ids only, AWS managed encryption
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-mul-${EnvironmentType}"
+      CodeUri: ../../../.build/lambdas/calc-mul
+      Timeout: 5
+      LoggingConfig:
+        LogGroup: !Ref CalcMulLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          SERVICE_NAME: calc-mul
+          POWERTOOLS_SERVICE_NAME: calc-mul
+      Role: !GetAtt CalcMulRole.Arn
+      Events:
+        PostMul:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /mul
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostMulV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/mul
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostMulSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/mul
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+
+  CalcDivRole:
+    Type: AWS::IAM::Role
+    # Explicit execution role (one per function, least privilege). X-Ray actions have no resource type, so * is the only scope.
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-calc-div-${EnvironmentType}"
+      Description: !Sub "Execution role of the calc-div function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-calc-div-${EnvironmentType}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CalcDivLogGroup.Arn
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${EventBusName}"
+
+  CalcDivFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_115
+            comment: LMB-CKV-SKIPS - throttles alarm instead of reserved concurrency (same as Terraform)
+          - id: CKV_AWS_116
+            comment: LMB-CKV-SKIPS - invoked synchronously through the API, no dead-letter queue applies
+          - id: CKV_AWS_117
+            comment: LMB-CKV-SKIPS - no private resources, no VPC
+          - id: CKV_AWS_173
+            comment: LMB-CKV-SKIPS - environment variables hold names and ids only, AWS managed encryption
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-calc-div-${EnvironmentType}"
+      CodeUri: ../../../.build/lambdas/calc-div
+      Timeout: 5
+      LoggingConfig:
+        LogGroup: !Ref CalcDivLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          SERVICE_NAME: calc-div
+          POWERTOOLS_SERVICE_NAME: calc-div
+      Role: !GetAtt CalcDivRole.Arn
+      Events:
+        PostDiv:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /div
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostDivV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/div
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+        PostDivSlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/div
+            Method: post
+            RequestModel:
+              Model: CalculationRequest
+              Required: true
+              ValidateBody: true
+
+  HistoryWriterRole:
+    Type: AWS::IAM::Role
+    # Explicit execution role (one per function, least privilege). X-Ray actions have no resource type, so * is the only scope.
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-history-writer-${EnvironmentType}"
+      Description: !Sub "Execution role of the history-writer function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-history-writer-${EnvironmentType}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt HistoryWriterLogGroup.Arn
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${EventBusName}"
+              - Sid: ConsumeHistoryQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${HistoryQueueName}"
+              - Sid: WriteHistoryTable
+                Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HistoryTableName}"
+              - Sid: DecryptQueueAndTable
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService":
+                      - !Sub "sqs.${AWS::Region}.amazonaws.com"
+                      - !Sub "dynamodb.${AWS::Region}.amazonaws.com"
+
+  HistoryWriterFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_115
+            comment: LMB-CKV-SKIPS - throttles alarm instead of reserved concurrency (same as Terraform)
+          - id: CKV_AWS_116
+            comment: LMB-CKV-SKIPS - consumes an SQS queue that has a dead-letter queue
+          - id: CKV_AWS_117
+            comment: LMB-CKV-SKIPS - no private resources, no VPC
+          - id: CKV_AWS_173
+            comment: LMB-CKV-SKIPS - environment variables hold names and ids only, AWS managed encryption
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-history-writer-${EnvironmentType}"
+      CodeUri: ../../../.build/lambdas/history-writer
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref HistoryWriterLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          SERVICE_NAME: history-writer
+          POWERTOOLS_SERVICE_NAME: history-writer
+          REPOSITORY_BACKEND: dynamodb
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+      Role: !GetAtt HistoryWriterRole.Arn
+      Events:
+        HistoryQueueEvent:
+          Type: SQS
+          Properties:
+            # Rebuilt from the naming parameters, never an output (create-only property).
+            Queue: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:sqs-${StrippedRegion}-${Context}-history-${EnvironmentType}"
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            ScalingConfig:
+              MaximumConcurrency: 5
+
+  HistoryReaderRole:
+    Type: AWS::IAM::Role
+    # Explicit execution role (one per function, least privilege). X-Ray actions have no resource type, so * is the only scope.
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-history-reader-${EnvironmentType}"
+      Description: !Sub "Execution role of the history-reader function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-history-reader-${EnvironmentType}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt HistoryReaderLogGroup.Arn
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${EventBusName}"
+              - Sid: QueryHistoryTable
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HistoryTableName}"
+                  - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HistoryTableName}/index/by-occurred-at"
+              - Sid: DecryptTable
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "dynamodb.${AWS::Region}.amazonaws.com"
+
+  HistoryReaderFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_115
+            comment: LMB-CKV-SKIPS - throttles alarm instead of reserved concurrency (same as Terraform)
+          - id: CKV_AWS_116
+            comment: LMB-CKV-SKIPS - invoked synchronously through the API, no dead-letter queue applies
+          - id: CKV_AWS_117
+            comment: LMB-CKV-SKIPS - no private resources, no VPC
+          - id: CKV_AWS_173
+            comment: LMB-CKV-SKIPS - environment variables hold names and ids only, AWS managed encryption
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-history-reader-${EnvironmentType}"
+      CodeUri: ../../../.build/lambdas/history-reader
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref HistoryReaderLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          SERVICE_NAME: history-reader
+          POWERTOOLS_SERVICE_NAME: history-reader
+          REPOSITORY_BACKEND: dynamodb
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+      Role: !GetAtt HistoryReaderRole.Arn
+      Events:
+        GetHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /history
+            Method: get
+        GetHistoryV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/v1/history
+            Method: get
+        GetHistorySlsV1:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CalculatorApi
+            Path: /api/sls/v1/history
+            Method: get
+
+  CalcAddErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-add-errors-${EnvironmentType}"
+      AlarmDescription: !Sub "Errors on the live alias of calc-add"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcAddFunction
+        - Name: Resource
+          Value: !Sub "${CalcAddFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcAddThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-add-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "Throttles on the live alias of calc-add"
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcAddFunction
+        - Name: Resource
+          Value: !Sub "${CalcAddFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcSubErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-sub-errors-${EnvironmentType}"
+      AlarmDescription: !Sub "Errors on the live alias of calc-sub"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcSubFunction
+        - Name: Resource
+          Value: !Sub "${CalcSubFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcSubThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-sub-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "Throttles on the live alias of calc-sub"
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcSubFunction
+        - Name: Resource
+          Value: !Sub "${CalcSubFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcMulErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-mul-errors-${EnvironmentType}"
+      AlarmDescription: !Sub "Errors on the live alias of calc-mul"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcMulFunction
+        - Name: Resource
+          Value: !Sub "${CalcMulFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcMulThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-mul-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "Throttles on the live alias of calc-mul"
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcMulFunction
+        - Name: Resource
+          Value: !Sub "${CalcMulFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcDivErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-div-errors-${EnvironmentType}"
+      AlarmDescription: !Sub "Errors on the live alias of calc-div"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcDivFunction
+        - Name: Resource
+          Value: !Sub "${CalcDivFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  CalcDivThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-calc-div-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "Throttles on the live alias of calc-div"
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcDivFunction
+        - Name: Resource
+          Value: !Sub "${CalcDivFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryWriterErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-writer-errors-${EnvironmentType}"
+      AlarmDescription: !Sub "Errors on the live alias of history-writer"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref HistoryWriterFunction
+        - Name: Resource
+          Value: !Sub "${HistoryWriterFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryWriterThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-writer-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "Throttles on the live alias of history-writer"
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref HistoryWriterFunction
+        - Name: Resource
+          Value: !Sub "${HistoryWriterFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryReaderErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-reader-errors-${EnvironmentType}"
+      AlarmDescription: !Sub "Errors on the live alias of history-reader"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref HistoryReaderFunction
+        - Name: Resource
+          Value: !Sub "${HistoryReaderFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  HistoryReaderThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-history-reader-throttles-${EnvironmentType}"
+      AlarmDescription: !Sub "Throttles on the live alias of history-reader"
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref HistoryReaderFunction
+        - Name: Resource
+          Value: !Sub "${HistoryReaderFunction}:live"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-api-5xx-${EnvironmentType}"
+      AlarmDescription: API Gateway returned 5XX responses
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "apig-${StrippedRegion}-${Context}-${EnvironmentType}"
+        - Name: Stage
+          Value: !Ref StageName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+  # Prod only: stands in for the web ACL when none is attached (floods of rejected,
+  # throttled or invalid calls).
+  Api4xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsProd
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-api-4xx-${EnvironmentType}"
+      AlarmDescription: API Gateway returned a high number of 4XX responses
+      Namespace: AWS/ApiGateway
+      MetricName: 4XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "apig-${StrippedRegion}-${Context}-${EnvironmentType}"
+        - Name: Stage
+          Value: !Ref StageName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 300
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+Outputs:
+  ApiId:
+    Description: REST API id
+    Value: !Ref CalculatorApi
+
+  ApiBaseUrl:
+    Description: Base URL of the API (custom domain)
+    Value: !Sub "https://${ApiDomainName}"
+
+  ApiRegionalDomainName:
+    Description: Regional domain name target of the custom domain
+    Value: !GetAtt ApiCustomDomain.RegionalDomainName

@@ -1,0 +1,53 @@
+{
+  "description": "Timeout change: a new version",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcDivFunction",
+          "ResourceType": "AWS::Lambda::Function",
+          "Replacement": "False"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalcDivFunctionVersionaaaaaaaaaa",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalcDivFunctionVersionbbbbbbbbbb",
+          "ResourceType": "AWS::Lambda::Version"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "CalcDivFunctionAliaslive",
+          "ResourceType": "AWS::Lambda::Alias",
+          "Replacement": "False"
+        }
+      }
+    ]
+  }
+}

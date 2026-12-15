@@ -1,29 +1,39 @@
+# SAM CLI configuration (CloudFormation path). One section per environment, same keys.
+# The pipeline runs `sam build` and `sam package` on templates/root.yaml; parameters and tags come from
+# parameters/<env>-us-east-2.json and the stack registry templates/stacks.json, never from here.
+# There is no deploy section: every deployment is a guarded change set created by the deploy script.
+#
+# Artifacts bucket: the shared add-ons bucket. Its name holds the account id, so it is not written here:
+# the deploy script reads it at run time from the SSM name in stacks.json (artifactsBucketParameter) and
+# passes it to `sam package`. A missing parameter or bucket stops the deploy. resolve_s3 is never used.
 version = 0.1
 
-[default]
-[default.global.parameters]
-stack_name = "oecalc-sls-backend"
+[dev.global.parameters]
+region = "us-east-2"
 
-[default.build.parameters]
-cached = true
-parallel = true
+[dev.build.parameters]
+template_file = "templates/root.yaml"
+cached = false
+parallel = false
 
-[default.validate.parameters]
+[dev.validate.parameters]
+template_file = "templates/root.yaml"
 lint = true
 
-[default.deploy.parameters]
-capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
-confirm_changeset = false
-resolve_s3 = true
+[dev.package.parameters]
+s3_prefix = "over-engineered-simple-calculator-sls-version/dev"
 
-[dev]
-[dev.deploy.parameters]
-stack_name = "oecalc-sls-backend-dev"
+[prod.global.parameters]
 region = "us-east-2"
-parameter_overrides = "EnvironmentType=\"dev\" Context=\"oecalc\" StrippedRegion=\"useast2\" CorsAllowOrigin=\"*\" ApiDomainName=\"api.over-engineered-simple-calculator.dev.nube-segura.com\" EnableWaf=\"false\" EnableXRay=\"false\" LogRetentionDays=14 KmsDeletionWindowDays=7 TablePointInTimeRecovery=\"false\" TableDeletionProtection=\"false\" EventArchiveRetentionDays=14"
 
-[prod]
-[prod.deploy.parameters]
-stack_name = "oecalc-sls-backend-prod"
-region = "us-east-2"
-parameter_overrides = "EnvironmentType=\"prod\" Context=\"oecalc\" StrippedRegion=\"useast2\" CorsAllowOrigin=\"https://over-engineered-simple-calculator.nube-segura.com\" ApiDomainName=\"api.over-engineered-simple-calculator.nube-segura.com\" EnableWaf=\"true\" EnableXRay=\"true\" LogRetentionDays=90 KmsDeletionWindowDays=30 TablePointInTimeRecovery=\"true\" TableDeletionProtection=\"true\" EventArchiveRetentionDays=30"
+[prod.build.parameters]
+template_file = "templates/root.yaml"
+cached = false
+parallel = false
+
+[prod.validate.parameters]
+template_file = "templates/root.yaml"
+lint = true
+
+[prod.package.parameters]
+s3_prefix = "over-engineered-simple-calculator-sls-version/prod"

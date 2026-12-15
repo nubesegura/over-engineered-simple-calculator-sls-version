@@ -1,8 +1,10 @@
 name: Deploy (reusable)
 
-# Plans and applies one whole environment with Terragrunt (or AWS SAM).
+# Deploys one whole environment through the scripts in aws/scripts (SAM build and package, one
+# reviewed change set, post-deploy checks) and then runs the smoke test of the API.
 # Called by deploy-dev.yml and deploy-prod.yml; the GitHub environment of the same name provides
-# the secrets and variables.
+# the secrets and variables and, for prod, the manual approval gate. The input mode (dev only) is
+# "deploy" (default) or "review-only" (change set, integrity check and guard; nothing is executed).
 on:
   workflow_call:
     inputs:
@@ -10,6 +12,21 @@ on:
         description: Target environment (dev or prod); also the GitHub environment name
         required: true
         type: string
+      mode:
+        description: "deploy (default) or review-only (dev only)"
+        required: false
+        type: string
+        default: deploy
+    secrets:
+      ROLE_ARN:
+        description: AWS role assumed through OIDC
+        required: true
+      AWS_ACCOUNT_ID:
+        description: Expected AWS account ID
+        required: true
+      SUPPORT_EMAIL:
+        description: Support e-mail for the stack notifications; when empty the related parameter is not set
+        required: false
 
 permissions:
   id-token: write # Required for requesting the JWT for AWS OIDC
@@ -17,209 +34,167 @@ permissions:
 
 env:
   PYTHON_VERSION: "3.14"
-  TERRAFORM_VERSION: "1.16.2"
-  TERRAGRUNT_VERSION: "1.1.5"
 
 jobs:
   deploy:
     name: Deploy ${{ inputs.environment }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
-    # Never run two applies against the same state at once.
+    timeout-minutes: 60
+    # Never run two changes against the same environment at once (same group as destroy-dev.yml).
     concurrency:
-      group: deploy-${{ inputs.environment }}
+      group: iac-${{ inputs.environment }}
       cancel-in-progress: false
     env:
-      # Read by env.hcl and SAM config. Without SUPPORT_EMAIL the alerts would go to a placeholder address;
-      # the two Cognito values (GitHub environment variables) configure the API authorizer
-      # and the claims check of the Lambdas.
-      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
-      ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
-      COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
-      COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
-      TG_NON_INTERACTIVE: "true"
-      IAC_TOOL: ${{ vars.IAC_TOOL }}
+      IAC_TOOL: ${{ vars.IAC_TOOL || 'cloudformation' }}
+      # The two Cognito values (GitHub environment variables) configure the API authorizer and the claims
+      # check of the functions; they are set only on the steps that read them. SUPPORT_EMAIL (secret) is scoped to the deploy step.
     steps:
+      - name: Reject an unsupported IaC selector
+        run: |
+          if [ "$IAC_TOOL" != "cloudformation" ]; then
+            echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
+            exit 1
+          fi
+
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Each environment is a different AWS account, and the branch decides which one:
-      # develop -> dev, main -> prod. A manual run from any other branch
-      # must never assume another environment's role.
-      - name: Validate branch for the environment
+      - name: Validate the mode
         env:
           TARGET: ${{ inputs.environment }}
+          MODE: ${{ inputs.mode }}
         run: |
-          case "$TARGET:$GITHUB_REF" in
-            dev:refs/heads/develop | prod:refs/heads/main) ;;
+          case "$MODE" in
+            deploy) ;;
+            review-only)
+              if [ "$TARGET" != "dev" ]; then
+                echo "::error::Mode '$MODE' exists for dev only"
+                exit 1
+              fi
+              ;;
             *)
-              echo "::error::Branch $GITHUB_REF cannot deploy the '$TARGET' environment"
+              echo "::error::Mode must be deploy or review-only (got '$MODE')"
               exit 1
               ;;
           esac
+          echo "Mode: $MODE"
 
-      - name: Validate IaC Engine Selector
+      # Names only: no value is read or printed here. Branch, AWS_REGION and the secrets are checked by the front checks.
+      # Manual evidence gate (design 16, OP-1): the owner sets the prod environment variable PROD_NESTED_POLICY_REHEARSAL to
+      # `passed` after the dev rehearsal succeeded, and resets it when the nested stack policies change.
+      - name: Require the nested policy rehearsal
+        if: ${{ inputs.environment == 'prod' }}
         env:
-          TARGET: ${{ inputs.environment }}
+          REHEARSAL: ${{ vars.PROD_NESTED_POLICY_REHEARSAL }}
         run: |
-          case "$IAC_TOOL" in
-            terraform|cloudformation)
-              echo "IaC deployment engine: $IAC_TOOL"
-              ;;
-            "")
-              echo "::error::Variable 'IAC_TOOL' is not set in the '$TARGET' GitHub environment. Must be 'terraform' or 'cloudformation'."
-              exit 1
-              ;;
-            *)
-              echo "::error::Invalid IAC_TOOL '$IAC_TOOL'. Supported values are 'terraform' or 'cloudformation'."
-              exit 1
-              ;;
-          esac
+          if [ "$REHEARSAL" != "passed" ]; then
+            echo "::error::Prod is blocked: run the dev deploy (its nested policy rehearsal must pass), then set the prod environment variable PROD_NESTED_POLICY_REHEARSAL to 'passed'"
+            exit 1
+          fi
 
-      - name: Validate environment configuration
+      - name: Validate Cognito configuration
         env:
           TARGET: ${{ inputs.environment }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          ROLE_ARN_SET: ${{ secrets.ROLE_ARN != '' }}
-          SUPPORT_EMAIL_SET: ${{ secrets.SUPPORT_EMAIL != '' }}
-          AWS_ACCOUNT_ID_SET: ${{ secrets.AWS_ACCOUNT_ID != '' }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
         run: |
           missing=0
-          for name in AWS_REGION; do
+          # The Cognito pool is created by another repository; its values are set as environment variables.
+          for name in COGNITO_USER_POOL_ID COGNITO_APP_CLIENT_ID; do
             if [ -z "${!name}" ]; then
               echo "::error::Variable '$name' is not set in the '$TARGET' GitHub environment"
               missing=1
             fi
           done
-          for secret in ROLE_ARN SUPPORT_EMAIL AWS_ACCOUNT_ID; do
-            flag="${secret}_SET"
-            if [ "${!flag}" != "true" ]; then
-              echo "::error::Secret '$secret' is not set in the '$TARGET' GitHub environment"
-              missing=1
-            fi
-          done
-          # The Cognito pool is created by another repository; its values are set as environment variables.
-          for name in COGNITO_USER_POOL_ID COGNITO_APP_CLIENT_ID; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Variable '$name' is not set in the '$TARGET' GitHub environment (copy it from the Cognito user pool deployment)"
-              missing=1
-            fi
-          done
-          # A custom domain (api_domain_name in env.hcl) needs the hosted zone of the account.
-          if [ "$IAC_TOOL" = "terraform" ]; then
-            ENV_HCL="aws/terraform/environments/$TARGET/env.hcl"
-            if grep -qE '^\s*api_domain_name\s*=\s*"' "$ENV_HCL" && [ -z "$ROUTE53_ZONE_ID" ]; then
-              echo "::error::Variable 'ROUTE53_ZONE_ID' is required: $ENV_HCL sets a custom domain"
-              missing=1
-            fi
-            if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" "$ENV_HCL"; then
-              echo "::error file=$ENV_HCL::AWS_REGION ($AWS_REGION) does not match aws_region in $ENV_HCL"
-              missing=1
-            fi
-          fi
           [ "$missing" -eq 0 ] || exit 1
 
-      - name: Setup Python (Lambda packaging and layer build hooks)
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      # Installs and the offline build run before the AWS credentials exist, so no package code sees them.
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      # Runtime pins only (boto3 and PyYAML with their dependencies); test and lint tools are not installed here.
+      - name: Install script dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/scripts-venv"
+          "$RUNNER_TEMP/scripts-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes -r aws/scripts/locks/requirements-runtime.txt
+          echo "$RUNNER_TEMP/scripts-venv/bin" >> "$GITHUB_PATH"
+
+      # SAM CLI pins its own boto3, so it lives in a separate venv and only the sam executable is
+      # put on PATH (the scripts keep the boto3 of the runtime lock).
+      - name: Setup SAM CLI
+        run: |
+          python -m venv "$RUNNER_TEMP/sam-venv"
+          "$RUNNER_TEMP/sam-venv/bin/python" -m pip install --disable-pip-version-check \
+            --require-hashes -r aws/scripts/locks/requirements-sam.txt
+          mkdir -p "$RUNNER_TEMP/sam-bin"
+          ln -s "$RUNNER_TEMP/sam-venv/bin/sam" "$RUNNER_TEMP/sam-bin/sam"
+          echo "$RUNNER_TEMP/sam-bin" >> "$GITHUB_PATH"
+
+      - name: Build packages and templates
+        env:
+          TARGET: ${{ inputs.environment }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+        run: python aws/scripts/cfn_build.py --env "$TARGET"
+
+      # Branch, configuration (names only), OIDC (one hour), account check and the read-only front checks:
+      # permissions boundary, old layout and the artifacts bucket (shared with the destroy workflow).
+      - name: Front checks
+        uses: ./.github/actions/front-checks
         with:
-          role-to-assume: ${{ secrets.ROLE_ARN }}
-          role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
+          environment: ${{ inputs.environment }}
+          role-arn: ${{ secrets.ROLE_ARN }}
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
+          support-email-set: ${{ secrets.SUPPORT_EMAIL != '' }}
+          check-bucket: "true"
 
-      - name: Verify target AWS account
+      # The script assembles the parameters (cfn_params, mask lines first), packages the templates (cfn_package),
+      # creates one change set for the root and nested stacks, runs the post-deploy checks and hands
+      # ApiBaseUrl and ApiRegionalDomainName to the next step. In mode review-only the script stops after
+      # the guard, deletes the change set and hands nothing over.
+      - name: Deploy
+        id: deploy
         env:
-          EXPECTED_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+          TARGET: ${{ inputs.environment }}
+          MODE: ${{ inputs.mode }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
         run: |
-          ACTUAL_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-          echo "::add-mask::$ACTUAL_ACCOUNT"
-          if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
-            echo "::error::The credentials do not point to the AWS account configured for the GitHub environment"
-            exit 1
-          fi
+          FLAGS=()
+          if [ "$MODE" = "review-only" ]; then FLAGS+=(--review-only); fi
+          python aws/scripts/cfn_deploy.py deploy --env "$TARGET" "${FLAGS[@]}"
 
-      # ------------------------------------------------------------------------
-      # Terraform / Terragrunt Flow
-      # ------------------------------------------------------------------------
-      - name: Setup IaC Tooling (Terraform & Terragrunt)
-        if: vars.IAC_TOOL == 'terraform'
-        uses: ./.github/actions/setup-iac
-        with:
-          terraform-version: ${{ env.TERRAFORM_VERSION }}
-          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
-
-      - name: Terragrunt Plan
-        if: vars.IAC_TOOL == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2
-        run: terragrunt run --all plan
-
-      - name: Terragrunt Apply
-        if: vars.IAC_TOOL == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2
-        run: terragrunt run --all apply
-
-      # ------------------------------------------------------------------------
-      # CloudFormation / SAM Flow
-      # ------------------------------------------------------------------------
-      - name: SAM Build
-        if: vars.IAC_TOOL == 'cloudformation'
-        working-directory: aws/cloudformation
-        run: sam build --cached --parallel
-
-      - name: SAM Deploy
-        if: vars.IAC_TOOL == 'cloudformation'
-        working-directory: aws/cloudformation
-        run: sam deploy --config-env ${{ inputs.environment }} --no-confirm-changeset
-
-      # ------------------------------------------------------------------------
-      # Post-Deployment Smoke Test
-      # ------------------------------------------------------------------------
+      # Without a token the API must answer 401, and the preflight must carry the CORS header.
       - name: Smoke test
+        if: ${{ inputs.mode == 'deploy' }}
         env:
-          TARGET_ENV: ${{ inputs.environment }}
+          TARGET: ${{ inputs.environment }}
+          API_BASE_URL: ${{ steps.deploy.outputs.ApiBaseUrl }}
+          REGIONAL_DOMAIN: ${{ steps.deploy.outputs.ApiRegionalDomainName }}
         run: |
-          if [ "$IAC_TOOL" = "terraform" ]; then
-            URLS_JSON=$(cd "aws/terraform/environments/${TARGET_ENV}/us-east-2/edge/api" && terragrunt output -json api_base_urls)
-            mapfile -t BASE_URLS < <(jq -r '.[] | select(length>0)' <<<"$URLS_JSON")
-          else
-            API_BASE=$(aws cloudformation describe-stacks --stack-name "oecalc-sls-backend-${TARGET_ENV}" \
-              --query "Stacks[0].Outputs[?OutputKey=='ApiBaseUrl'].OutputValue" --output text)
-            if [ -z "$API_BASE" ] || [ "$API_BASE" = "None" ]; then
-              echo "::error::Smoke test failed: the stack has no ApiBaseUrl output"
-              exit 1
-            fi
-            BASE_URLS=("$API_BASE" "$API_BASE/api/v1" "$API_BASE/api/sls/v1")
-          fi
-
-          if [ "${#BASE_URLS[@]}" -eq 0 ]; then
-            echo "::error::Smoke test failed: no API base URL to test"
+          if [ -z "$API_BASE_URL" ] || [ -z "$REGIONAL_DOMAIN" ]; then
+            echo "::error::Smoke test failed: the deployment did not hand over the API outputs"
             exit 1
           fi
+          DOMAIN="${API_BASE_URL#https://}"
+          DOMAIN="${DOMAIN%%/*}"
+          ORIGIN=$(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["Parameters"]["CorsAllowOrigin"])' \
+            "aws/cloudformation/parameters/${TARGET}-us-east-2.json")
+          ARGS=(--domain "$DOMAIN" --regional-domain "$REGIONAL_DOMAIN")
+          if [ "$ORIGIN" != "*" ]; then
+            ARGS+=(--origin "$ORIGIN")
+          fi
+          python aws/scripts/smoke_test.py "${ARGS[@]}"
 
-          # Without a token the Cognito authorizer must refuse the request (no credentials needed).
-          TARGET_DNS=$(aws ssm get-parameter --name "/oecalc/${TARGET_ENV}/api-backends/sls/dns-name" \
-            --query Parameter.Value --output text 2>/dev/null || true)
-          for API_BASE_URL in "${BASE_URLS[@]}"; do
-            STATUS="none"
-            API_HOST=$(echo "$API_BASE_URL" | sed -E 's#^https://([^/]+).*#\1#')
-            CONNECT=()
-            if [ -n "$TARGET_DNS" ] && [ "$API_HOST" != "$TARGET_DNS" ] && [[ "$API_HOST" != *.execute-api.* ]]; then
-              CONNECT=(--connect-to "$API_HOST:443:$TARGET_DNS:443")
-            fi
-            for attempt in $(seq 1 10); do
-              STATUS=$(curl -s -o /dev/null -w '%{http_code}' "${CONNECT[@]}" -X POST "$API_BASE_URL/add" \
-                -H "Content-Type: application/json" -d '{"a": 2, "b": 3}' || true)
-              [ "$STATUS" = "401" ] && break
-              echo "Attempt $attempt: got '$STATUS' for $API_BASE_URL/add, expected 401; retrying in 15 seconds"
-              sleep 15
-            done
-            if [ "$STATUS" != "401" ]; then
-              echo "::error::Smoke test failed: POST $API_BASE_URL/add without a token returned $STATUS (expected 401)"
-              exit 1
-            fi
-            echo "Smoke test passed: $API_BASE_URL/add without a token -> $STATUS"
-          done
+      # Dev rehearsal of the prod nested stack policies (sets them, reads them back, restores allow-all).
+      # A pass is the evidence the owner records in PROD_NESTED_POLICY_REHEARSAL; this workflow never writes that variable.
+      - name: Rehearse nested stack policies (cfn_deploy.py check-nested-policy --env dev)
+        if: ${{ inputs.environment == 'dev' && inputs.mode == 'deploy' }}
+        run: python aws/scripts/cfn_deploy.py check-nested-policy --env dev

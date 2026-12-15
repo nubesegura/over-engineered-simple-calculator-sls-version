@@ -1,0 +1,59 @@
+{
+  "description": "Stack registry of this repository: one root stack per environment with nested stacks security, messaging, data and app (deploy order). Static values live only in parameters/<env>-us-east-2.json. Values between nested stacks are passed as parameters by the root template (no Export/ImportValue). legacyStacks must not exist before the first deploy.",
+  "repository": "over-engineered-simple-calculator-sls-version",
+  "artifactsBucketParameter": "/addons/org/sam-artifacts/bucket-name",
+  "artifactsPrefixPattern": "{repository}/{env}",
+  "nestedStacks": [
+    {
+      "logicalId": "SecurityStack",
+      "template": "templates/nested/security.yaml"
+    },
+    {
+      "logicalId": "MessagingStack",
+      "template": "templates/nested/messaging.yaml"
+    },
+    {
+      "logicalId": "DataStack",
+      "template": "templates/nested/data.yaml"
+    },
+    {
+      "logicalId": "AppStack",
+      "template": "templates/nested/app.yaml"
+    }
+  ],
+  "environments": {
+    "dev": {
+      "rootStack": "stk-useast2-oecalc-sls-dev",
+      "region": "us-east-2",
+      "template": "templates/root.yaml",
+      "parameters": "parameters/dev-us-east-2.json"
+    },
+    "prod": {
+      "rootStack": "stk-useast2-oecalc-sls-prod",
+      "region": "us-east-2",
+      "template": "templates/root.yaml",
+      "parameters": "parameters/prod-us-east-2.json"
+    }
+  },
+  "legacyStacks": {
+    "dev": [
+      "oecalc-sls-backend-dev"
+    ],
+    "prod": [
+      "oecalc-sls-backend-prod"
+    ]
+  },
+  "certificateParameter": {
+    "dev": "/oecalc/dev/api-certificate-arn",
+    "prod": "/oecalc/prod/api-certificate-arn"
+  },
+  "webAclArnParameter": {
+    "dev": null,
+    "prod": ""
+  },
+  "prodStackPolicies": {
+    "root": "stack-policy-root-prod.json",
+    "DataStack": "stack-policy-data-prod.json",
+    "SecurityStack": "stack-policy-security-prod.json"
+  }
+}

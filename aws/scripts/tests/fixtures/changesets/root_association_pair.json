@@ -1,0 +1,22 @@
+{
+  "description": "Allow-list does not apply at the root",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Remove",
+        "LogicalResourceId": "BaseLayeraaaaaaaaaa",
+        "ResourceType": "AWS::Lambda::LayerVersion"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "BaseLayerbbbbbbbbbb",
+        "ResourceType": "AWS::Lambda::LayerVersion"
+      }
+    }
+  ],
+  "nested": {}
+}

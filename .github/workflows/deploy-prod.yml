@@ -1,6 +1,6 @@
 name: Deploy PROD
 
-# Gitflow: every push to main deploys prod (only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys).
+# Gitflow: every push to main deploys prod (only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always runs the checks and deploys, whatever RUN_CI_ON_GITHUB holds).
 on:
   push:
     branches:
@@ -13,15 +13,20 @@ permissions:
 
 jobs:
   ci:
-    # Same condition as `deploy`: a push without DEPLOY_ON_PUSH == 'true' runs neither job.
-    if: "vars.RUN_CI_ON_GITHUB != 'false' && (github.event_name == 'workflow_dispatch' || vars.DEPLOY_ON_PUSH == 'true')"
+    # Same condition as `deploy`: a push needs RUN_CI_ON_GITHUB != 'false' and DEPLOY_ON_PUSH == 'true'; a manual run ignores both.
+    if: "github.event_name == 'workflow_dispatch' || (vars.RUN_CI_ON_GITHUB != 'false' && vars.DEPLOY_ON_PUSH == 'true')"
     uses: ./.github/workflows/ci.yml
 
   deploy:
     needs: ci
     # A skipped `ci` skips `deploy` too (no always() here); the condition is repeated so both jobs agree.
-    if: "vars.RUN_CI_ON_GITHUB != 'false' && (github.event_name == 'workflow_dispatch' || vars.DEPLOY_ON_PUSH == 'true')"
+    if: "github.event_name == 'workflow_dispatch' || (vars.RUN_CI_ON_GITHUB != 'false' && vars.DEPLOY_ON_PUSH == 'true')"
     uses: ./.github/workflows/deploy.yml
     with:
       environment: prod
-    secrets: inherit
+    # Explicit secrets (no `secrets: inherit`): the called job sets `environment:`, so GitHub resolves these
+    # names from that environment's secrets; the repository secrets (scan tokens) never reach it.
+    secrets:
+      ROLE_ARN: ${{ secrets.ROLE_ARN }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}

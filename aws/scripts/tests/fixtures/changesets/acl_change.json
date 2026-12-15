@@ -1,0 +1,44 @@
+{
+  "description": "Baseline ACL ARN change: the association is replaced",
+  "root": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AppStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "Replacement": "False",
+        "ChangeSetId": "nested-AppStack"
+      }
+    }
+  ],
+  "nested": {
+    "nested-AppStack": [
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Modify",
+          "LogicalResourceId": "ApiWebAclAssociation",
+          "ResourceType": "AWS::WAFv2::WebACLAssociation",
+          "Replacement": "True"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Remove",
+          "LogicalResourceId": "CalculatorApiDeploymentaaaaaaaaaa",
+          "ResourceType": "AWS::ApiGateway::Deployment"
+        }
+      },
+      {
+        "Type": "Resource",
+        "ResourceChange": {
+          "Action": "Add",
+          "LogicalResourceId": "CalculatorApiDeploymentbbbbbbbbbb",
+          "ResourceType": "AWS::ApiGateway::Deployment"
+        }
+      }
+    ]
+  }
+}

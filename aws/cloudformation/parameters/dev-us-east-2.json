@@ -1,50 +1,26 @@
-[
-  {
-    "ParameterKey": "EnvironmentType",
-    "ParameterValue": "dev"
+{
+  "Parameters": {
+    "EnvironmentType": "dev",
+    "Context": "oecalc",
+    "StrippedRegion": "useast2",
+    "PermissionsBoundaryName": "iamp-useast2-baseline-boundary-org",
+    "LogRetentionDays": "14",
+    "KmsDeletionWindowDays": "7",
+    "TablePointInTimeRecovery": "false",
+    "TableDeletionProtection": "false",
+    "TableContributorInsights": "false",
+    "EnableXRay": "false",
+    "ApiThrottlingRateLimit": "20",
+    "ApiThrottlingBurstLimit": "40",
+    "CorsAllowOrigin": "*",
+    "ApiDomainName": "api.over-engineered-simple-calculator.dev.nube-segura.com",
+    "EventArchiveRetentionDays": "14"
   },
-  {
-    "ParameterKey": "Context",
-    "ParameterValue": "oecalc"
-  },
-  {
-    "ParameterKey": "StrippedRegion",
-    "ParameterValue": "useast2"
-  },
-  {
-    "ParameterKey": "CorsAllowOrigin",
-    "ParameterValue": "*"
-  },
-  {
-    "ParameterKey": "ApiDomainName",
-    "ParameterValue": "api.over-engineered-simple-calculator.dev.nube-segura.com"
-  },
-  {
-    "ParameterKey": "EnableWaf",
-    "ParameterValue": "false"
-  },
-  {
-    "ParameterKey": "EnableXRay",
-    "ParameterValue": "false"
-  },
-  {
-    "ParameterKey": "LogRetentionDays",
-    "ParameterValue": "14"
-  },
-  {
-    "ParameterKey": "KmsDeletionWindowDays",
-    "ParameterValue": "7"
-  },
-  {
-    "ParameterKey": "TablePointInTimeRecovery",
-    "ParameterValue": "false"
-  },
-  {
-    "ParameterKey": "TableDeletionProtection",
-    "ParameterValue": "false"
-  },
-  {
-    "ParameterKey": "EventArchiveRetentionDays",
-    "ParameterValue": "14"
+  "Tags": {
+    "team-owner": "nube-segura",
+    "project-name": "over-engineered-calculator",
+    "app-name": "calc-api",
+    "repo-name": "over-engineered-simple-calculator-sls-version",
+    "env-type": "dev"
   }
-]
+}

@@ -4,6 +4,7 @@ name: CI
 # Runs on pull requests to develop and main, and is invoked as a gate by deploy workflows.
 # It is the only caller of the AWS and Azure quality gates on pull requests, so each gate runs once.
 # Optional switch: the repository variable RUN_CI_ON_GITHUB set to `false` skips these jobs; any other value or unset runs them.
+# A run called from a manual (workflow_dispatch) deploy ignores the switch: github.event_name is the caller's event.
 on:
   pull_request:
     branches:
@@ -25,15 +26,17 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.14"
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
 
 jobs:
   governance:
     name: Repository Governance & DLP
-    if: vars.RUN_CI_ON_GITHUB != 'false'
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify No Sensitive Files Staged
         run: |
@@ -97,16 +100,37 @@ jobs:
           fi
           echo "Every Dependabot directory exists."
 
-  docs:
-    name: Docs (diagram builders, lint, tests)
-    if: vars.RUN_CI_ON_GITHUB != 'false'
+      # Account ids and ARN values stay out of versioned files; the script holds the rules, the exclusions
+      # and its own negative test.
+      - name: No identifiers
+        run: bash scripts/ci/no_identifiers.sh
+
+  actionlint:
+    name: Workflows (actionlint with shellcheck)
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The release is pinned and its tarball is checked against the literal SHA-256 in ACTIONLINT_SHA256
+      # before use. shellcheck is preinstalled on the runner and actionlint runs it on every `run:` block.
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          bash scripts/ci/install_actionlint.sh "$ACTIONLINT_VERSION" "$ACTIONLINT_SHA256" "$RUNNER_TEMP/actionlint"
+          "$RUNNER_TEMP/actionlint/actionlint" -color
+
+  docs:
+    name: Docs (diagram builders, lint, tests)
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -125,10 +149,10 @@ jobs:
 
   aws-ci:
     name: AWS Quality Gate
-    if: vars.RUN_CI_ON_GITHUB != 'false'
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/aws-ci.yml
 
   azure-ci:
     name: Azure Quality Gate
-    if: vars.RUN_CI_ON_GITHUB != 'false'
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/azure-ci.yml
