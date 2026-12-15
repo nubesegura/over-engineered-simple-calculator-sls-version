@@ -70,7 +70,7 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 const DATA = {
  "title": "Serverless version: GitHub Actions pipelines",
  "subtitle": "Nine workflows: CI, AWS CI, Azure CI, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV, the Custom rules scan and the Security scan",
- "asOf": "2026-12-12",
+ "asOf": "2026-12-15",
  "source": ".github/workflows/*.yml, .github/actions/setup-iac and front-checks, aws/scripts/ and scripts/; .github/security-scan/; the rules tool of nubesegura-checkov-custom-rules at v1.2.1",
  "files": {
   "ci.yml": {
@@ -4243,8 +4243,8 @@ const DATA = {
    "id": "prod-manual",
    "group": "Deploy PROD",
    "title": "Manual run",
-   "desc": "Run workflow on Deploy PROD from main. A manual run always deploys, whatever DEPLOY_ON_PUSH says. The prod environment provides its secrets and, when configured, its approval.",
-   "result": "prod is updated through one reviewed change set, hardened and checked; the smoke test passes.",
+   "desc": "Run workflow on Deploy PROD from main. A manual run always deploys, whatever DEPLOY_ON_PUSH says: Deploy PROD has no mode input, so prod has no review-only run (deploy.yml refuses it for prod). The prod environment provides its secrets and, when configured, its approval.",
+   "result": "prod is updated through one reviewed change set, then termination protection and the root, DataStack and SecurityStack policies; no web ACL for the API stage is published yet (job summary: prod without WAF; the web portal has its own WAF); the smoke test passes with the web page origin.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow (manual)",

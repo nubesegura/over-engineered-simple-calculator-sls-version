@@ -6,15 +6,15 @@ This document presents the **Infrastructure Topology** of the serverless calcula
 
 ## 1. API Edge
 
-The calculator backends are interchangeable and sit behind one API host name. Traffic is routed through weighted DNS records owned by the shared-resources repository.
+The calculator backends are interchangeable and sit behind one API host name. The API host name is an alias record in a public hosted zone, written by the DNS repository from the values this stack publishes in SSM Parameter Store (`/<context>/<env>/api-backends/sls/dns-name` and `.../hosted-zone-id`).
 
 ```mermaid
 flowchart TB
-    Client([Web Client / Browser]) -->|HTTPS: api.calculator.domain| R53[Route 53 Weighted DNS<br/>Shared Resources]
+    Client([Web Client / Browser]) -->|HTTPS: api.calculator.domain| R53[Route 53 alias record<br/>DNS repository]
     
     subgraph AWS_Cloud["Amazon Web Services (AWS)"]
         direction TB
-        R53 -.->|Weighted Alias| APIGW[API Gateway REST API<br/>/api/v1 and /api/sls/v1]
+        R53 -.->|Alias| APIGW[API Gateway REST API<br/>/api/v1 and /api/sls/v1]
     end
 
 ```

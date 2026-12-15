@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explorer map</title>
+<!--
+  Explorer map template. Self-contained: open the file in a browser, no build, no network.
+  Everything you edit lives in the DATA section of the script (see HOW TO EDIT there).
+  Deep link: #view=diagram|list|table&by=<dimension key> (optional &theme=dark or &theme=light).
+-->
+<style>
+:root{
+  /* THEME SWITCH. --L is live in light, --D in dark. Leave these three rules alone. */
+  --L:initial; --D: ; color-scheme:light;
+  /* TOKENS: the only palette. Each token is written once: light value first, dark value second. */
+  --bg:var(--L,#f6f7f9) var(--D,#12161d);      --panel:var(--L,#ffffff) var(--D,#1b212b);
+  --ink:var(--L,#1c2330) var(--D,#e6eaf0);     --muted:var(--L,#5d6878) var(--D,#9aa6b6);
+  --line:var(--L,#d9dee6) var(--D,#303a48);    --soft:var(--L,#eef1f5) var(--D,#232b37);
+  --accent:var(--L,#1f5fbf) var(--D,#7fb0ff);  --on-accent:var(--L,#ffffff) var(--D,#0c1118);
+  /* Category colours c1..c9: DIMENSIONS refer to them by name. */
+  --c1:var(--L,#1f6feb) var(--D,#6aa6ff);  --c2:var(--L,#c2410c) var(--D,#fb8f5a);  --c3:var(--L,#15803d) var(--D,#5fce85);
+  --c4:var(--L,#a21caf) var(--D,#e383ee);  --c5:var(--L,#b45309) var(--D,#f0b24a);  --c6:var(--L,#0e7490) var(--D,#4fc8de);
+  --c7:var(--L,#be123c) var(--D,#ff7f98);  --c8:var(--L,#64748b) var(--D,#a3afc0);  --c9:var(--L,#4d5bce) var(--D,#9aa5ff);
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --L: ; --D:initial; color-scheme:dark; } }
+:root[data-theme="dark"]{ --L: ; --D:initial; color-scheme:dark; }
+
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main{max-width:1500px;margin:0 auto;padding:0 24px}
+header{padding-top:22px;display:flex;gap:16px;justify-content:space-between;align-items:flex-start}
+main{padding-bottom:60px}
+h1{margin:0 0 6px;font-size:24px;letter-spacing:-.01em}
+h2{margin:0 0 4px;font-size:17px}
+h3{margin:0;font-size:14.5px;line-height:1.3}
+p{margin:0 0 10px}
+.lede{color:var(--muted);max-width:95ch}
+.asof{font-size:13px;color:var(--muted)}
+button,input{font:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 8px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.tabs button{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:7px 14px;border-radius:8px;font-weight:600;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
+.lbl{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);min-width:70px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-right:1px solid var(--line);background:var(--panel);color:var(--ink);padding:5px 11px;font-size:13px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible{outline-offset:-3px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:3px 10px;font-size:13px;cursor:pointer}
+.chip i{width:10px;height:10px;border-radius:50%;background:var(--k)}
+.chip .n{color:var(--muted);font-variant-numeric:tabular-nums}
+.chip[aria-pressed="false"]{opacity:.42;text-decoration:line-through}
+.chip.clear{border-style:dashed;color:var(--muted)}
+input[type=search]{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:13px;width:220px}
+.count{font-size:12.5px;color:var(--muted);margin-left:auto}
+.callout{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--accent);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:14px}
+.empty{display:none;color:var(--muted);font-size:13px;font-style:italic}
+.none>.empty{display:block}
+
+/* cards (list view and detail) */
+.grp{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.grp-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
+.num{flex:none;min-width:38px;height:38px;padding:0 8px;border-radius:19px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:700}
+.why{color:var(--muted);font-size:13.5px;max-width:110ch;margin:2px 0 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
+.card{border:1px solid var(--line);border-left:6px solid var(--k,var(--line));border-radius:8px;padding:10px 12px;background:var(--bg);display:flex;flex-direction:column;gap:6px}
+.card.dim{display:none}
+.card h3{display:flex;gap:8px;align-items:center}
+.card h3 img,.acct>h2 img,.cap img{width:24px;height:24px;flex:none;background:#fff;border-radius:4px}
+.card .d{font-size:13px}
+.card .note{font-size:12.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:5px}
+.tags{display:flex;flex-wrap:wrap;gap:4px}
+.tag{font-size:11.5px;border-radius:5px;padding:1px 6px;background:var(--soft);color:var(--ink)}
+.tag b{font-weight:600;color:var(--muted)}
+.tag.key{background:var(--tk);color:var(--on-accent);font-weight:600}
+.tag.key b{color:inherit}
+.meta{font-size:12px;color:var(--muted)}
+
+/* table view */
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;background:var(--panel)}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--soft);font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+td.k{border-left:5px solid var(--k,var(--line))}
+tr.dim{display:none}
+
+/* diagram view: nested containers with icon tiles */
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--muted);margin:0 0 16px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:26px;height:16px;border-radius:4px;border:2px solid var(--muted)}
+.b-dashed{border-style:dashed !important}
+.b-dotted{border-style:dotted !important}
+.legend i.faded{opacity:.55}
+.kids{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.box{border:2px dashed var(--line);border-radius:14px;padding:22px 12px 12px;position:relative;margin-top:10px}
+.box>.cap{position:absolute;top:-12px;left:14px;background:var(--bg);padding:0 8px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);display:flex;gap:6px;align-items:center}
+.box,.acct{min-width:0;max-width:100%}
+.acct{background:var(--panel);border:1.5px solid var(--line);border-radius:12px;padding:12px}
+.acct>h2{display:flex;align-items:center;gap:8px;font-size:16px;margin-bottom:2px}
+.acct>.sub{font-size:12px;color:var(--muted)}
+.acct h4{margin:10px 0 6px;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:2px}
+.tiles{display:flex;flex-wrap:wrap;gap:8px}
+.tile{width:100px;border:2px solid var(--k,var(--line));border-radius:9px;background:var(--bg);color:var(--ink);padding:7px 4px 5px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11.5px;line-height:1.2;text-align:center;cursor:pointer;transition:opacity .2s, box-shadow .2s}
+.tile img{width:40px;height:40px;flex:none;background:#fff;border-radius:6px}
+.tile.faded img,.tile.faded span{opacity:.55}
+.tile.dim{opacity:.13}
+.tile.sel{box-shadow:0 0 0 3px var(--k)}
+#detail{position:fixed;right:16px;bottom:16px;z-index:20;width:min(460px,calc(100vw - 32px));max-height:70vh;overflow:auto}
+#detail .card{display:flex;background:var(--panel);box-shadow:0 8px 30px rgba(0,0,0,.35);border-width:2px;border-left-width:8px;padding:14px 16px}
+#detail h3{padding-right:64px}
+#detail .close{position:absolute;top:8px;right:10px;padding:2px 8px;font-size:12px}
+
+@media (prefers-reduced-motion: reduce){ *{transition:none !important;scroll-behavior:auto !important} }
+@media print{
+  .bar{position:static;border:0} .tabs,#controls,#theme,#detail .close{display:none !important}
+  #detail{position:static;width:auto;max-height:none;margin-top:12px} #detail .card{box-shadow:none}
+  .acct,.grp,.card{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="title"></h1><p class="lede" id="lede"></p><p class="asof" id="asof"></p></div>
+  <button class="btn" id="theme" type="button">Dark theme</button>
+</header>
+<main>
+<div class="bar">
+  <div class="tabs" role="tablist" aria-label="Views" id="tabs"></div>
+  <div id="controls">
+    <div class="row"><span class="lbl" id="lbl-by">Color by</span><span class="seg" id="seg" role="group" aria-labelledby="lbl-by"></span>
+      <input type="search" id="q" placeholder="Search..." aria-label="Search items">
+      <span class="count" id="count" aria-live="polite"></span></div>
+    <div class="row"><span class="lbl" id="lbl-f">Filter</span><span class="row" id="chips" style="margin:0" role="group" aria-labelledby="lbl-f"></span></div>
+  </div>
+</div>
+
+<section id="v-diagram" role="tabpanel" aria-labelledby="tab-diagram">
+  <div class="callout" id="how-diagram"></div>
+  <div class="legend" id="legend"></div>
+  <div id="diagram"></div>
+</section>
+<section id="v-list" role="tabpanel" aria-labelledby="tab-list" hidden>
+  <div class="callout" id="how-list"></div>
+  <div id="list"></div>
+</section>
+<section id="v-table" role="tabpanel" aria-labelledby="tab-table" hidden>
+  <div class="tw"><table id="tbl"></table></div>
+</section>
+<aside id="detail" aria-label="Item details" hidden></aside>
+</main>
+
+<script>
+/* =====================================================================================================
+   DATA: edit here
+
+   HOW TO EDIT
+   1. META        title, lede, "as of" date and source, the "how to read" text of each view.
+   2. ICONS       {key: data URI}. Replace the grey placeholders with the output of
+                  `python scripts/icons.py embed <key>=<icon file> ...` (official vendor icons, embedded so the file works offline).
+   3. DIMENSIONS  the ways to classify an item. Each has a label and categories {key:[label, colour token c1..c9]}.
+                  Every dimension becomes a "Color by" choice, a set of filter chips and a table column.
+   4. STATUS      which dimension draws the tile border in the diagram (solid | dashed | dotted) and which values look faded.
+   5. CONTAINERS  the nesting of the diagram: organization > OU > account, or tenant > subscription > resource group.
+                  A container with `children` is a dashed box; one without is a panel that holds tiles.
+   6. LIST        the field that groups the cards of the List view, with a title and a one-line reason per group.
+   7. ITEMS       one row per resource: where it lives (`in`, one or more leaf container ids), its tile group and icon,
+                  and one value per dimension. Use names only: no account IDs, emails or secrets.
+   Then run `node scripts/html_check.js <this file>` and look at a headless screenshot.
+   ===================================================================================================== */
+
+const META = {
+  title: 'Orders platform map: what runs where, who owns it and how it got there',
+  lede: 'Fictional "orders" workload across three accounts. Switch "Color by" to read the same resources by deployment method, owner or status.',
+  asOf: '2026-01-15',
+  source: 'infrastructure repository and the team inventory',
+  howDiagram: 'Each box is an organizational unit or an account; each tile is a resource. The tile border takes the colour of the "Color by" choice and the filter chips fade the rest. Select a tile to open its detail card at the bottom right; Escape closes it.',
+  howList: 'The same items in the order they have to exist. Each group says why it comes before the next one.',
+};
+
+// Placeholder icons (grey square with a letter). Replace with `python scripts/icons.py embed ...` output.
+const PH = (letter) => "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='6' fill='%23767e8a'/%3E%3Ctext x='24' y='34' font-family='sans-serif' font-size='28' font-weight='700' text-anchor='middle' fill='%23fff'%3E" + letter + "%3C/text%3E%3C/svg%3E";
+const ICONS = {
+  compute: PH('C'),
+  data:    PH('D'),
+  net:     PH('N'),
+  gen:     PH('G'),
+};
+
+const DIMENSIONS = {
+  how:    { label:'Deployed by', cats:{
+    iac:     ['Infrastructure as code', 'c1'],
+    console: ['Console, by hand', 'c2'],
+    script:  ['One-off script', 'c5'] } },
+  owner:  { label:'Owner', cats:{
+    platform: ['Platform team', 'c9'],
+    orders:   ['Orders team', 'c6'],
+    security: ['Security team', 'c4'] } },
+  status: { label:'Status', cats:{
+    live:    ['Live', 'c3'],
+    planned: ['Planned', 'c1'],
+    retired: ['Being retired', 'c8'] } },
+};
+
+// Tile border per value of one dimension. Values not listed are solid.
+const STATUS = { dim:'status', border:{ live:'solid', planned:'dashed', retired:'dotted' }, faded:['retired'] };
+
+const CONTAINERS = [
+  { id:'outside', label:'Outside the cloud', sub:'source control and delivery' },
+  { id:'org', label:'Example organization', icon:'gen', children:[
+    { id:'ou-platform', label:'Platform OU', children:[
+      { id:'shared', label:'shared-services', sub:'account: tooling shared by every workload', icon:'gen' } ] },
+    { id:'ou-workloads', label:'Workloads OU', children:[
+      { id:'dev',  label:'orders-dev',  sub:'account: development and tests', icon:'gen' },
+      { id:'prod', label:'orders-prod', sub:'account: production', icon:'gen' } ] },
+  ] },
+];
+
+// by: an ITEMS field. groups: [value, title, why this group exists / comes first].
+const LIST = { label:'Rollout order', by:'phase', groups:[
+  [1, 'Delivery foundations', 'Nothing can be deployed repeatably before the repository, the pipeline and its roles exist.'],
+  [2, 'Shared services', 'Logs, alerts, the registry and the networks are used by every later item.'],
+  [3, 'The orders workload', 'The application itself, the same definition in development and production.'],
+  [4, 'Later and clean-up', 'Planned hardening and what is left of the previous system.'],
+] };
+
+const ITEMS = [
+  { title:'Source repository', desc:'Application code, infrastructure definitions and the pipeline files.', in:['outside'], group:'Delivery', icon:'gen',
+    phase:1, how:'console', owner:'orders', status:'live', note:'Created by hand once; branch protection is set in the web UI.' },
+  { title:'Delivery pipeline', desc:'Builds, tests and deploys on every merge. Uses short-lived credentials, no stored keys.', in:['outside'], group:'Delivery', icon:'gen',
+    phase:1, how:'iac', owner:'platform', status:'live', note:'' },
+  { title:'Deploy role', desc:'Role the pipeline assumes in each workload account, limited to the orders resources.', in:['dev', 'prod'], group:'Identity', icon:'gen',
+    phase:1, how:'iac', owner:'platform', status:'live', note:'Trusts only the delivery pipeline of the orders repository.' },
+  { title:'Central log bucket', desc:'Audit and access logs of every account, write-once.', in:['shared'], group:'Observability', icon:'data',
+    phase:2, how:'iac', owner:'security', status:'live', note:'' },
+  { title:'Alert topic', desc:'Single place where alarms are published and routed to the people on call.', in:['shared'], group:'Observability', icon:'gen',
+    phase:2, how:'iac', owner:'platform', status:'live', note:'Subscriptions need a person to confirm a link.' },
+  { title:'Artifact registry', desc:'Versioned build outputs that the workload accounts pull at deploy time.', in:['shared'], group:'Delivery', icon:'data',
+    phase:2, how:'iac', owner:'platform', status:'live', note:'' },
+  { title:'Network', desc:'Private network with two subnet tiers and no direct route to the internet.', in:['dev', 'prod'], group:'Network', icon:'net',
+    phase:2, how:'iac', owner:'platform', status:'live', note:'' },
+  { title:'Orders API', desc:'Public endpoint that authenticates callers and forwards to the orders service.', in:['dev', 'prod'], group:'Compute', icon:'net',
+    phase:3, how:'iac', owner:'orders', status:'live', note:'' },
+  { title:'Orders service', desc:'Stateless business logic for creating and reading orders.', in:['dev', 'prod'], group:'Compute', icon:'compute',
+    phase:3, how:'iac', owner:'orders', status:'live', note:'' },
+  { title:'Orders database', desc:'Relational system of record, encrypted, daily backups.', in:['dev', 'prod'], group:'Data', icon:'data',
+    phase:3, how:'iac', owner:'orders', status:'live', note:'' },
+  { title:'Order events queue', desc:'Decouples order creation from invoicing and notifications.', in:['dev', 'prod'], group:'Data', icon:'data',
+    phase:3, how:'iac', owner:'orders', status:'live', note:'' },
+  { title:'Test data loader', desc:'Fills the development database with synthetic orders.', in:['dev'], group:'Data', icon:'compute',
+    phase:3, how:'script', owner:'orders', status:'live', note:'Run from a laptop; never targets production.' },
+  { title:'Dashboard and alarms', desc:'Latency, error rate and queue depth, with alarms to the alert topic.', in:['prod'], group:'Observability', icon:'gen',
+    phase:3, how:'console', owner:'orders', status:'live', note:'Built by hand during an incident; to be moved to code.' },
+  { title:'Web firewall', desc:'Managed rule set in front of the Orders API.', in:['prod'], group:'Network', icon:'net',
+    phase:4, how:'iac', owner:'security', status:'planned', note:'Waiting for the rule review.' },
+  { title:'Read replica in a second Region', desc:'Copy of the orders database for disaster recovery.', in:['prod'], group:'Data', icon:'data',
+    phase:4, how:'iac', owner:'orders', status:'planned', note:'' },
+  { title:'Legacy batch server', desc:'Nightly export job of the previous system.', in:['prod'], group:'Compute', icon:'compute',
+    phase:4, how:'script', owner:'orders', status:'retired', note:'Switched off after two clean month-end closes.' },
+];
+
+/* =====================================================================================================
+   ENGINE: normally no need to edit below
+   ===================================================================================================== */
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const root = document.documentElement;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const DIMS = Object.keys(DIMENSIONS);
+const VIEWS = [['diagram', 'Diagram'], ['list', LIST.label || 'List'], ['table', 'Table']];
+const cat = (d, v) => DIMENSIONS[d].cats[v] || [String(v), 'c8'];
+const colorOf = (d, v) => `var(--${cat(d, v)[1]})`;
+const img = (key, size) => (ICONS[key] ? `<img src="${ICONS[key]}" alt="" width="${size}" height="${size}">` : '');
+
+const NAME = {};                                  // leaf container id -> label
+(function walk(list) { for (const c of list) c.children ? walk(c.children) : (NAME[c.id] = c.label); })(CONTAINERS);
+const where = (it) => it.in.map((c) => NAME[c] || c).join(', ');
+
+let view = 'diagram', dim = DIMS[0], q = '', selected = null;
+const off = {};
+DIMS.forEach((d) => (off[d] = new Set()));
+
+function visible(it) {
+  for (const d of DIMS) if (off[d].has(it[d])) return false;
+  if (!q) return true;
+  return [it.title, it.desc, it.group, it.note, where(it), ...DIMS.map((d) => cat(d, it[d])[0])].join(' ').toLowerCase().includes(q);
+}
+
+/* ---------- build once: all three views; later changes only toggle classes ---------- */
+function card(i) {
+  const it = ITEMS[i];
+  const tags = DIMS.map((d) => `<span class="tag" data-d="${d}" style="--tk:${colorOf(d, it[d])}"><b>${esc(DIMENSIONS[d].label)}:</b> ${esc(cat(d, it[d])[0])}</span>`).join('');
+  return `<article class="card" data-item="${i}"><h3>${img(it.icon, 24)}${esc(it.title)}</h3><div class="d">${esc(it.desc)}</div>
+    <div class="tags">${tags}</div><div class="meta">${esc(where(it))}${it.group ? ' &middot; ' + esc(it.group) : ''}</div>
+    ${it.note ? `<div class="note">${esc(it.note)}</div>` : ''}</article>`;
+}
+function leaves(c) { return c.children ? c.children.reduce((n, k) => n + leaves(k), 0) : 1; }
+function container(c) {
+  const n = leaves(c), flex = `style="flex:${n} 1 ${n * 300}px"`;
+  if (c.children) return `<div class="box" ${flex}><div class="cap">${img(c.icon, 24)}${esc(c.label)}</div><div class="kids">${c.children.map(container).join('')}</div></div>`;
+  const groups = new Map();
+  ITEMS.forEach((it, i) => { if (it.in.includes(c.id)) groups.set(it.group || '', [...(groups.get(it.group || '') || []), i]); });
+  const body = [...groups].map(([g, ids]) => `<h4>${esc(g)}</h4><div class="tiles">` + ids.map((i) => {
+    const it = ITEMS[i], v = it[STATUS.dim], border = STATUS.border[v] || 'solid';
+    return `<button type="button" class="tile b-${border}${STATUS.faded.includes(v) ? ' faded' : ''}" data-item="${i}" aria-pressed="false">${img(it.icon, 40)}<span>${esc(it.title)}</span></button>`;
+  }).join('') + '</div>').join('');
+  return `<div class="acct" ${flex}><h2>${img(c.icon, 24)}${esc(c.label)}</h2><div class="sub">${esc(c.sub || '')}</div>${body || '<p class="meta">No items.</p>'}</div>`;
+}
+function build() {
+  document.title = META.title;
+  $('#title').textContent = META.title;
+  $('#lede').textContent = META.lede || '';
+  $('#asof').textContent = [META.asOf && 'As of ' + META.asOf, META.source && 'Source: ' + META.source].filter(Boolean).join(' | ');
+  $('#how-diagram').textContent = META.howDiagram || '';
+  $('#how-list').textContent = META.howList || '';
+  $('#tabs').innerHTML = VIEWS.map(([k, label]) => `<button type="button" role="tab" id="tab-${k}" data-tab="${k}" aria-controls="v-${k}">${esc(label)}</button>`).join('');
+  $('#seg').innerHTML = DIMS.map((d) => `<button type="button" data-dim="${d}">${esc(DIMENSIONS[d].label)}</button>`).join('');
+  $('#legend').innerHTML = Object.entries(DIMENSIONS[STATUS.dim].cats).map(([k, [label]]) =>
+    `<span><i class="b-${STATUS.border[k] || 'solid'}${STATUS.faded.includes(k) ? ' faded' : ''}"></i>${esc(label)}</span>`).join('');
+  $('#diagram').innerHTML = `<div class="kids">${CONTAINERS.map(container).join('')}</div>`;
+  $('#list').innerHTML = LIST.groups.map(([value, title, why]) =>
+    `<div class="grp"><div class="grp-head"><div class="num">${esc(value)}</div><div><h2>${esc(title)}</h2><p class="why">${esc(why || '')}</p></div></div>
+     <div class="cards">${ITEMS.map((it, i) => (it[LIST.by] === value ? card(i) : '')).join('')}</div><p class="empty">Nothing here with these filters.</p></div>`).join('');
+  $('#tbl').innerHTML = `<thead><tr><th>What</th><th>Where</th><th>Group</th>${DIMS.map((d) => `<th>${esc(DIMENSIONS[d].label)}</th>`).join('')}<th>Note</th></tr></thead><tbody>` +
+    ITEMS.map((it, i) => `<tr data-item="${i}"><td class="k"><b>${esc(it.title)}</b><br>${esc(it.desc)}</td><td>${esc(where(it))}</td><td>${esc(it.group)}</td>` +
+      DIMS.map((d) => `<td>${esc(cat(d, it[d])[0])}</td>`).join('') + `<td>${esc(it.note)}</td></tr>`).join('') + '</tbody>';
+}
+
+/* ---------- paint: colours, filters and counts on the existing DOM ---------- */
+function paint() {
+  $$('#tabs button').forEach((b) => { const on = b.dataset.tab === view; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+  VIEWS.forEach(([k]) => ($('#v-' + k).hidden = k !== view));
+  $$('#seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.dim === dim));
+  const counts = {};
+  ITEMS.forEach((it) => (counts[it[dim]] = (counts[it[dim]] || 0) + 1));
+  const filtered = q || DIMS.some((d) => off[d].size);
+  $('#chips').innerHTML = Object.entries(DIMENSIONS[dim].cats).filter(([k]) => counts[k]).map(([k, [label, c]]) =>
+    `<button type="button" class="chip" data-cat="${esc(k)}" style="--k:var(--${c})" aria-pressed="${!off[dim].has(k)}"><i></i>${esc(label)} <span class="n">${counts[k]}</span></button>`).join('') +
+    (filtered ? '<button type="button" class="chip clear" data-clear="1">Show all</button>' : '');
+  const show = ITEMS.map(visible);
+  $$('[data-item]').forEach((n) => {
+    const i = +n.dataset.item, it = ITEMS[i];
+    n.style.setProperty('--k', colorOf(dim, it[dim]));
+    n.classList.toggle('dim', !show[i]);
+    if (n.classList.contains('tile')) n.title = `${it.title} - ${DIMENSIONS[dim].label}: ${cat(dim, it[dim])[0]}`;
+  });
+  $$('.tag[data-d]').forEach((t) => t.classList.toggle('key', t.dataset.d === dim));
+  $$('.grp').forEach((g) => g.classList.toggle('none', !g.querySelector('.card:not(.dim)')));
+  $('#count').textContent = `${show.filter(Boolean).length} of ${ITEMS.length} items shown`;
+  try { history.replaceState(null, '', `#view=${view}&by=${dim}`); } catch (err) { /* file previews may forbid it */ }
+}
+
+/* ---------- detail card: only the card changes, the diagram is not rebuilt ---------- */
+function select(tile) {
+  const same = tile && tile === selected;
+  if (selected) { selected.classList.remove('sel'); selected.setAttribute('aria-pressed', 'false'); }
+  selected = same ? null : tile;
+  const box = $('#detail');
+  box.hidden = !selected;
+  if (!selected) { box.innerHTML = ''; return; }
+  selected.classList.add('sel'); selected.setAttribute('aria-pressed', 'true');
+  box.innerHTML = '<button type="button" class="btn close" data-close="1">Close</button>' + card(+selected.dataset.item);
+  const c = box.querySelector('.card');
+  c.style.setProperty('--k', colorOf(dim, ITEMS[+selected.dataset.item][dim]));
+  box.querySelectorAll('.tag[data-d]').forEach((t) => t.classList.toggle('key', t.dataset.d === dim));
+}
+function closeDetail() { const t = selected; select(null); if (t) t.focus(); }
+
+/* ---------- events ---------- */
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.tab) { view = b.dataset.tab; select(null); paint(); }
+  else if (b.dataset.dim) { dim = b.dataset.dim; paint(); }
+  else if (b.dataset.clear) { DIMS.forEach((d) => off[d].clear()); q = ''; $('#q').value = ''; paint(); $('#q').focus(); }
+  else if (b.dataset.cat) {
+    const k = b.dataset.cat, s = off[dim];
+    s.has(k) ? s.delete(k) : s.add(k);
+    paint();
+    const again = $$('#chips .chip').find((c) => c.dataset.cat === k);
+    if (again) again.focus();
+  }
+  else if (b.dataset.close) closeDetail();
+  else if (b.classList.contains('tile')) select(b);
+});
+$('#tabs').addEventListener('keydown', (e) => {
+  const i = VIEWS.findIndex(([k]) => k === view), n = VIEWS.length;
+  const j = { ArrowRight:(i + 1) % n, ArrowLeft:(i - 1 + n) % n, Home:0, End:n - 1 }[e.key];
+  if (j == null) return;
+  e.preventDefault(); view = VIEWS[j][0]; select(null); paint(); $('#tab-' + view).focus();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && selected) closeDetail(); });
+$('#q').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); paint(); });
+
+const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+function setTheme(t) {
+  if (t === 'dark' || t === 'light') root.dataset.theme = t;
+  $('#theme').textContent = isDark() ? 'Light theme' : 'Dark theme';
+}
+$('#theme').addEventListener('click', (e) => { e.stopPropagation(); setTheme(isDark() ? 'light' : 'dark'); });
+let themeBeforePrint;
+addEventListener('beforeprint', () => { themeBeforePrint = root.dataset.theme; root.dataset.theme = 'light'; });
+addEventListener('afterprint', () => { themeBeforePrint ? (root.dataset.theme = themeBeforePrint) : delete root.dataset.theme; });
+
+/* ---------- start ---------- */
+const hash = new URLSearchParams(location.hash.slice(1));
+if (VIEWS.some(([k]) => k === hash.get('view'))) view = hash.get('view');
+if (DIMENSIONS[hash.get('by')]) dim = hash.get('by');
+build();
+setTheme(hash.get('theme'));
+paint();
+</script>
+</body>
+</html>
