@@ -83,13 +83,13 @@ Deploy modes: `deploy` (default) and `--review-only` (dev only). The deploy scri
 1. checks that the certificate parameter exists;
 2. assembles the parameters (`aws/cloudformation/parameters/<env>-us-east-2.json` plus the three run-time values) and the five stack tags;
 3. packages with `sam build` and `sam package` into the artifacts bucket under `<repository>/<env>`;
-4. creates one root change set that includes the nested change sets, checks each nested template against the packaged one, and runs the guard, which refuses any replacement or removal outside a short closed list of generated resources (new layer, function and API deployment versions);
+4. creates one root change set that includes the nested change sets, runs the guard, which refuses any replacement or removal outside a short closed list of generated resources (new layer, function and API deployment versions), and then checks each nested template against the packaged one;
 5. executes the root change set and, in prod, sets the root stack policy, the nested stack policies of `DataStack` and `SecurityStack` and termination protection, each read back;
 6. checks that the `live` alias of every function equals `$LATEST` and, in prod, the web ACL association of the stage; it hands `ApiBaseUrl` and `ApiRegionalDomainName` to the smoke test.
 
 Dev recovers a failed first create (`ROLLBACK_COMPLETE`) by deleting and creating the stack again; prod stops and asks for the owner (see [docs/technical.md](docs/technical.md)).
 
-The `ApiBaseUrl` output of the root stack is the base URL: the custom domain in dev (`https://api.over-engineered-simple-calculator.dev.nube-segura.com/api/sls/v1`) and prod (`https://api.over-engineered-simple-calculator.nube-segura.com/api/sls/v1`). The same API also answers on the neutral prefix `/api/v1` (replace `/api/sls/v1` with `/api/v1`); the smoke test checks the custom domain with an unauthenticated request (it must answer 401) and a preflight request (it must carry the CORS header). The certificate and host name records of the custom domain are owned by the shared-resources repository: deploy it first (see [docs/technical.md](docs/technical.md)).
+The `ApiBaseUrl` output of the root stack is the custom domain without a path: `https://api.over-engineered-simple-calculator.dev.nube-segura.com` in dev and `https://api.over-engineered-simple-calculator.nube-segura.com` in prod. The API answers under `/api/v1` and `/api/sls/v1` on that host; the smoke test checks the custom domain with an unauthenticated request (it must answer 401) and a preflight request (it must carry the CORS header). The certificate and host name records of the custom domain are owned by the shared-resources repository: deploy it first (see [docs/technical.md](docs/technical.md)).
 
 #### Terraform (offline validation only)
 The Terraform and Terragrunt tree under `aws/terraform/` is not a deploy path. CI runs `terraform fmt`, `terragrunt hcl fmt`, the tag and state checks and `terraform validate` on every module, without credentials.
