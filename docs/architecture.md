@@ -14,12 +14,12 @@ flowchart LR
         apigw --> reader["Lambda history-reader"]
         calc -.->|CalculationPerformed| evb>"EventBridge bus + archive"]
         calc -.->|InternalErrorOccurred| evb
+        reader & writer -.->|InternalErrorOccurred| evb
         evb -.-> sqs>"SQS history queue + DLQ"]
         sqs -.-> writer["Lambda history-writer"]
         writer --> ddb[("DynamoDB history table<br/>GSI by-occurred-at")]
         reader --> ddb
-        evb -.->|error rule| sns>"SNS internal-errors topic"]
-        reader & writer -.-> sns
+        evb -.->|rule internal-errors| sns>"SNS internal-errors topic"]
         alarms["CloudWatch alarms"] -.-> sns
         sns -.-> email([Alert email])
         kms{{"KMS CMK"}}
@@ -33,12 +33,12 @@ flowchart LR
 | Calculate | Client -> API Gateway (Cognito authorizer, body validation) -> `calc-*` Lambda -> response; the Lambda also publishes `CalculationPerformed` |
 | Record history | EventBridge rule -> SQS queue (DLQ after repeated failures) -> `history-writer` -> DynamoDB |
 | Read history | Client -> API Gateway -> `history-reader` -> DynamoDB query on `by-occurred-at` |
-| Internal errors | `calc-*` publish `InternalErrorOccurred` -> EventBridge rule -> SNS; history Lambdas publish to SNS; alarms publish to SNS; SNS emails the alert address |
+| Internal errors | `calc-*` and the history Lambdas send `InternalErrorOccurred` to the EventBridge bus -> rule `internal-errors` -> SNS (the functions have no permission to publish to SNS); alarms publish to SNS; SNS emails the alert address |
 
 ## Security boundaries
 
 - Every API method except the CORS preflight (`OPTIONS`) requires a Cognito ID token. API Gateway validates it against one user pool (variable `COGNITO_USER_POOL_ID`); `calc-*` and `history-reader` also check that `token_use` is `id` and `aud` equals `COGNITO_APP_CLIENT_ID`. The pool and app client belong to the webpage repository; this repository only receives their identifiers.
-- Each environment is deployed to its own AWS account by the GitHub environment of the branch (`develop` deploys dev, `main` deploys prod; on push only when the repository variable `DEPLOY_ON_PUSH` is `true`). Prod associates a regional web ACL to the stage when the add-ons publish one (its SSM name is in `stacks.json`); dev never does.
+- Each environment is deployed to its own AWS account by the GitHub environment of the branch (`develop` deploys dev, `main` deploys prod; on push only when the repository variable `DEPLOY_ON_PUSH` is `true`). Prod associates a regional web ACL to the stage when the add-ons publish one and its SSM name is recorded in `stacks.json` (the prod name is empty today, so no web ACL is associated); dev never does.
 - There is no VPC. The table, queues and topic are encrypted with one customer managed KMS key per environment. Each Lambda has its own execution role with the account permissions boundary and an inline policy that lists only the actions and ARNs that function needs.
 - Prod change protection: a change set guard, a root stack policy, nested stack policies on the history table and the key, termination protection and parameter rules (see [technical.md](technical.md)).
 

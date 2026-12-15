@@ -83,7 +83,7 @@ Pull requests to `develop` or `main` run `ci.yml`, which holds the repository ch
 3. Checks that the two Cognito variables are set.
 4. Installs the script dependencies and SAM CLI from the hash-locked files (`--require-hashes`), then runs `cfn_build.py` (function packages, layer, built templates), all before any AWS credential exists.
 5. Front checks (`.github/actions/front-checks`): branch matches the environment (`develop` is dev, `main` is prod), the configuration names exist, `AWS_REGION` is `us-east-2`, `ROLE_ARN` is assumed through OIDC for one hour, the account equals `AWS_ACCOUNT_ID` (the message names no id), and `front_checks.py` verifies read-only that the permissions boundary policy exists, that no stack of the old layout (`legacyStacks` in `stacks.json`) exists and that the artifacts bucket named by SSM resolves to this account and Region. Each failure names the next step.
-6. `cfn_deploy.py deploy`: certificate parameter check, parameters and tags, `sam build` and `sam package`, one root change set with the nested change sets, integrity check of the nested templates, guard, execution of the root change set, post-deploy steps. Mode `review-only` deletes the change set after the guard.
+6. `cfn_deploy.py deploy`: certificate parameter check, parameters and tags, `sam build` and `sam package`, one root change set with the nested change sets, guard, integrity check of the nested templates (each nested template CloudFormation holds equals the packaged one), execution of the root change set, post-deploy steps. Mode `review-only` deletes the change set after these two checks.
 7. Smoke test (`smoke_test.py`, through the custom domain with `--connect-to` the regional endpoint): an unauthenticated `POST` must answer exactly 401 (403 and TLS errors fail with their meaning) and an `OPTIONS` without token must answer 2xx with the CORS header; 10 tries, 15 seconds apart, to cover first-deployment delays.
 8. Dev only: `cfn_deploy.py check-nested-policy --env dev`, the rehearsal of the prod nested stack policies.
 
@@ -111,7 +111,7 @@ By hand, see the "By hand" section of the [README](../README.md). Every workflow
 
 - Deploy the shared-resources and webpage repositories first (the latter creates the user pool), enter the two Cognito variables, then deploy this repository.
 - Host name, certificate and published target: the API certificate and the host name records belong to the shared-resources repository. The root stack reads the certificate ARN from SSM `/oecalc/<env>/api-certificate-arn` (apply the shared-resources repository first; the deploy stops with that instruction when it is missing) and publishes `/oecalc/<env>/api-backends/sls/dns-name` and `/oecalc/<env>/api-backends/sls/hosted-zone-id`. See [ADR 0002](adr/0002-neutral-path-and-hostname-ownership.md).
-- Prefixes: the API serves `/api/sls/v1` and `/api/v1` (paths of the API body in `aws/cloudformation/templates/nested/app.yaml`); the root output `ApiBaseUrl` is the custom domain with `/api/sls/v1`. The default `execute-api` endpoint is disabled, so the custom domain is the only way in.
+- Prefixes: the API serves `/api/sls/v1` and `/api/v1` (paths of the API body in `aws/cloudformation/templates/nested/app.yaml`); the root output `ApiBaseUrl` is the custom domain without a path (`https://<api host name>`); the prefixes are appended by the clients. The default `execute-api` endpoint is disabled, so the custom domain is the only way in.
 - Dependencies of a first deploy (checked by the front checks): the account baseline (permissions boundary), the add-ons (artifacts bucket published in SSM `/addons/org/sam-artifacts/bucket-name`) and the shared-resources repository (API certificate). The API Gateway account CloudWatch role also comes from the account baseline; this repository does not create it.
 - Prod web ACL: the stack creates none. When the add-ons publish a regional web ACL and its SSM name is recorded in `webAclArnParameter` of `stacks.json`, the ARN is read at deploy time and associated to the stage; until then prod runs without one and the summary says so. Run a dev review-only deploy first when the ARN changes: the association is replaced in place (allowed by the guard); after the execution the web ACL check must pass, and if the stage is left without the ACL, the owner restores it with an authorized `associate-web-acl` using the ARN of the stack parameter and confirms it with a drift detection. Removing the association is refused by the guard.
 - `live` alias check: it runs after the change set was executed, so the stack is consistent and only the alias is stale when it fails. A new deploy fixes it only if a new version is published. If the configuration digest (`DIGEST_PARAMETERS` and `DIGEST_VARIABLES` in `cfn_build.py`) missed the changed value, add the value to those inputs and deploy again; never move the alias by hand.
@@ -151,5 +151,17 @@ These facts come from the templates, scripts and offline tests, and are confirme
 - The account baseline accepts the function roles (names, boundary, inline policies) and the nested stack policies; the dev rehearsal `check-nested-policy --env dev` passes.
 - The API Gateway account role of the baseline lets the stage create with access and execution logging.
 - The `live` alias check passes for the six functions and the smoke test passes through the custom domain.
-- The destroy of dev removes the root and nested stacks and the leftovers check reports only the expected residues (retained layer versions and the key pending deletion).
 - The artifacts bucket, certificate parameter and permissions boundary of each account exist (front checks).
+
+## Not yet verified
+
+- Destroy of dev: only the plan mode of `destroy-dev.yml` has been run. The destroy mode and the leftovers check (`post_destroy_check.py`) have not been run against a real stack, so the expected residues (retained layer versions and the key pending deletion) are not confirmed.
+- Prod deployment: the authenticated path (a calculation through the queue to the table) and the propagation of the stack tags to each resource type were not exercised after the prod deployment.
+
+## Operating limits and review dates
+
+- Web ACL: no regional web ACL is associated with the API in either environment. The association code is inactive until the SSM name of a web ACL published by the account add-ons is recorded in `webAclArnParameter`. Review by 2027-03-31.
+- Account trail: these accounts have no CloudTrail trail of their own in the Region; creating one belongs to the account baseline.
+- CI on push: `ci.yml` runs on pull requests and as the first job of the deploy workflows, not on a plain push. A push or merge to `develop` or `main` runs the security scan and the custom rules scan (and the Azure gate for Azure paths) only; the quality gates run on the pull request.
+- Pinned CI tools: the transitive vulnerabilities of the hash-locked tool environments that cannot be fixed within the top-level pins are accepted for now; Dependabot watches `aws/scripts/locks`. Review by 2027-03-31.
+- Workflow dispatch inputs (Checkov rule CKV_GHA_7) are kept on `deploy-dev.yml` and `destroy-dev.yml` with a recorded skip. Review by 2027-03-31.
