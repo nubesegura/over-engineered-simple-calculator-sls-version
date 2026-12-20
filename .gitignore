@@ -10,6 +10,10 @@
 # Terraform plans (binary, never committed)
 **/*.tfplan
 **/tfplan
+**/*.tfplan.json
+**/*.destroy.tfplan
+**/plan*.json
+**/tfplan-*.txt
 
 # Local secrets
 **/secrets.yml
@@ -34,6 +38,8 @@ azure/src/services/*/calculator_core/
 .terraform/
 *.tfstate
 *.tfstate.*
+**/terraform.tfstate.d/
+**/.terraform.tfstate.lock.info
 crash.log
 crash.*.log
 *.tfvars

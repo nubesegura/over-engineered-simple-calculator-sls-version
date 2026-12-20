@@ -469,7 +469,11 @@ def _function_names(cfn: Any, target: _Target) -> dict[str, str]:
 
 def check_aliases(cfn: Any, lambda_client: Any, target: _Target) -> list[str]:
     """`live` must equal `$LATEST` on every field of ALIAS_FIELDS; the error names function and field."""
-    functions = _function_names(cfn, target)
+    return compare_aliases(lambda_client, _function_names(cfn, target))
+
+
+def compare_aliases(lambda_client: Any, functions: Mapping[str, str]) -> list[str]:
+    """Logical id -> function name; the same check serves the CloudFormation and the Terraform paths."""
     if not functions:
         raise ScriptError("no function found in the application stack")
     differences: list[str] = []

@@ -1,7 +1,9 @@
 name: Deploy (reusable)
 
-# Deploys one whole environment through the scripts in aws/scripts (SAM build and package, one
-# reviewed change set, post-deploy checks) and then runs the smoke test of the API.
+# Deploys one whole environment through the scripts in aws/scripts and then runs the smoke test of the API.
+# The variable IAC_TOOL picks the path (unset = cloudformation): SAM build and package, one reviewed change
+# set and post-deploy checks, or the state-backed path (packages, upload, plan, guard and apply per unit,
+# post-deploy checks). Steps of the other path are skipped; the triggers are those of the callers.
 # Called by deploy-dev.yml and deploy-prod.yml; the GitHub environment of the same name provides
 # the secrets and variables and, for prod, the manual approval gate. The input mode (dev only) is
 # "deploy" (default) or "review-only" (change set, integrity check and guard; nothing is executed).
@@ -48,12 +50,13 @@ jobs:
     env:
       IAC_TOOL: ${{ vars.IAC_TOOL || 'cloudformation' }}
       # The two Cognito values (GitHub environment variables) configure the API authorizer and the claims
-      # check of the functions; they are set only on the steps that read them. SUPPORT_EMAIL (secret) is scoped to the deploy step.
+      # check of the functions; they are set only on the steps that read them. SUPPORT_EMAIL (secret) is scoped to the deploy step
+      # of each path (as TF_VAR_alert_email in the state-backed path).
     steps:
       - name: Reject an unsupported IaC selector
         run: |
-          if [ "$IAC_TOOL" != "cloudformation" ]; then
-            echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
+          if [ "$IAC_TOOL" != "cloudformation" ] && [ "$IAC_TOOL" != "terraform" ]; then
+            echo "::error::Unsupported value for the IAC_TOOL variable: use cloudformation or terraform. Unset it to use the default (cloudformation)."
             exit 1
           fi
 
@@ -84,7 +87,7 @@ jobs:
       # Manual evidence gate (design 16, OP-1): the owner sets the prod environment variable PROD_NESTED_POLICY_REHEARSAL to
       # `passed` after the dev rehearsal succeeded, and resets it when the nested stack policies change.
       - name: Require the nested policy rehearsal
-        if: ${{ inputs.environment == 'prod' }}
+        if: ${{ inputs.environment == 'prod' && env.IAC_TOOL == 'cloudformation' }}
         env:
           REHEARSAL: ${{ vars.PROD_NESTED_POLICY_REHEARSAL }}
         run: |
@@ -125,6 +128,7 @@ jobs:
       # SAM CLI pins its own boto3, so it lives in a separate venv and only the sam executable is
       # put on PATH (the scripts keep the boto3 of the runtime lock).
       - name: Setup SAM CLI
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         run: |
           python -m venv "$RUNNER_TEMP/sam-venv"
           "$RUNNER_TEMP/sam-venv/bin/python" -m pip install --disable-pip-version-check \
@@ -133,16 +137,44 @@ jobs:
           ln -s "$RUNNER_TEMP/sam-venv/bin/sam" "$RUNNER_TEMP/sam-bin/sam"
           echo "$RUNNER_TEMP/sam-bin" >> "$GITHUB_PATH"
 
+      - name: Setup IaC tooling
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: ./.github/actions/setup-iac
+        with:
+          terraform-version: "1.16.2"
+          terragrunt-version: "1.1.5"
+
+      # Offline, before any credential: the digest of the guard files must equal POLICY_DIGEST in every environment, and
+      # prod also needs the evidence variable PROD_TF_GUARD_REHEARSAL (`passed:<digest>:<commit>`, printed by the dev
+      # rehearsal) to carry the digest recomputed here. Only the names are printed, never the value.
+      - name: Check the guard gate
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          TARGET: ${{ inputs.environment }}
+          PROD_TF_GUARD_REHEARSAL: ${{ vars.PROD_TF_GUARD_REHEARSAL }}
+        run: python aws/scripts/tf_deploy.py gate --env "$TARGET"
+
       - name: Build packages and templates
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         env:
           TARGET: ${{ inputs.environment }}
           COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
           COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
         run: python aws/scripts/cfn_build.py --env "$TARGET"
 
+      - name: Build packages (zips and content digests)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: |
+          python aws/scripts/build_layer.py base aws/src/requirements.txt
+          for dir in aws/src/services/*/; do
+            python aws/scripts/package_lambda.py "$(basename "$dir")"
+          done
+          python aws/scripts/tf_package.py build
+
       # Branch, configuration (names only), OIDC (one hour), account check and the read-only front checks:
       # permissions boundary, old layout and the artifacts bucket (shared with the destroy workflow).
       - name: Front checks
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         uses: ./.github/actions/front-checks
         with:
           environment: ${{ inputs.environment }}
@@ -153,12 +185,55 @@ jobs:
           support-email-set: ${{ secrets.SUPPORT_EMAIL != '' }}
           check-bucket: "true"
 
+      # Same checks plus the read-only checks of the state bucket.
+      - name: Front checks (state-backed)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: ./.github/actions/front-checks
+        with:
+          environment: ${{ inputs.environment }}
+          role-arn: ${{ secrets.ROLE_ARN }}
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
+          support-email-set: ${{ secrets.SUPPORT_EMAIL != '' }}
+          check-bucket: "true"
+          check-state: "true"
+
+      # Exactly one tool owns the environment: the other tool present always fails; the selected tool absent fails on a
+      # push (the first deploy of a tool is a manual run). In review-only the result is information only.
+      - name: Coexistence check
+        env:
+          TARGET: ${{ inputs.environment }}
+          MODE: ${{ inputs.mode }}
+          EVENT: ${{ github.event_name }}
+        run: python aws/scripts/tf_coexistence.py check --env "$TARGET" --tool "$IAC_TOOL" --event "$EVENT" --mode "$MODE"
+
+      # The bucket name is masked as soon as it is read; the later steps get it as TG_STATE_BUCKET.
+      - name: Read the state bucket name
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: |
+          BUCKET=$(aws ssm get-parameter --name /addons/org/tfstate/bucket-name --query Parameter.Value --output text)
+          echo "::add-mask::$BUCKET"
+          if ! [[ "$BUCKET" =~ ^[a-z0-9.-]{3,63}$ ]]; then
+            echo "::error::The state bucket parameter is not a valid bucket name"
+            exit 1
+          fi
+          echo "TG_STATE_BUCKET=$BUCKET" >> "$GITHUB_ENV"
+
+      # The script masks the artifacts bucket name, never overwrites a key and writes the manifest the units read.
+      - name: Upload packages
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: python aws/scripts/tf_package.py upload --env "$TARGET"
+
       # The script assembles the parameters (cfn_params, mask lines first), packages the templates (cfn_package),
       # creates one change set for the root and nested stacks, runs the post-deploy checks and hands
       # ApiBaseUrl and ApiRegionalDomainName to the next step. In mode review-only the script stops after
       # the guard, deletes the change set and hands nothing over.
       - name: Deploy
         id: deploy
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         env:
           TARGET: ${{ inputs.environment }}
           MODE: ${{ inputs.mode }}
@@ -171,13 +246,42 @@ jobs:
           if [ "$MODE" = "review-only" ]; then FLAGS+=(--review-only); fi
           python aws/scripts/cfn_deploy.py deploy --env "$TARGET" "${FLAGS[@]}"
 
+      # The only step that receives the support e-mail (as TF_VAR_alert_email, masked first). The script plans each unit
+      # into a file under RUNNER_TEMP (never printed or uploaded), runs the guard and applies that saved plan; in mode
+      # review-only it applies nothing. ApiBaseUrl and ApiRegionalDomainName go to the smoke test.
+      - name: Plan, guard and apply
+        id: deploy_tf
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          TARGET: ${{ inputs.environment }}
+          MODE: ${{ inputs.mode }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          TF_VAR_alert_email: ${{ secrets.SUPPORT_EMAIL }}
+        run: |
+          if [ -n "$TF_VAR_alert_email" ]; then echo "::add-mask::$TF_VAR_alert_email"; fi
+          python aws/scripts/tf_deploy.py deploy --env "$TARGET" --mode "$MODE"
+
+      # Read-only: check warnings, aliases, code hashes against the manifest, e-mail subscription state. The empty
+      # TF_VAR_alert_email only lets the refresh-only plans evaluate the variables; nothing is applied.
+      - name: Post-deploy checks
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'deploy' }}
+        env:
+          TARGET: ${{ inputs.environment }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          TF_VAR_alert_email: ""
+        run: python aws/scripts/tf_deploy.py post-deploy --env "$TARGET"
+
       # Without a token the API must answer 401, and the preflight must carry the CORS header.
       - name: Smoke test
         if: ${{ inputs.mode == 'deploy' }}
         env:
           TARGET: ${{ inputs.environment }}
-          API_BASE_URL: ${{ steps.deploy.outputs.ApiBaseUrl }}
-          REGIONAL_DOMAIN: ${{ steps.deploy.outputs.ApiRegionalDomainName }}
+          API_BASE_URL: ${{ steps.deploy.outputs.ApiBaseUrl || steps.deploy_tf.outputs.ApiBaseUrl }}
+          REGIONAL_DOMAIN: ${{ steps.deploy.outputs.ApiRegionalDomainName || steps.deploy_tf.outputs.ApiRegionalDomainName }}
         run: |
           if [ -z "$API_BASE_URL" ] || [ -z "$REGIONAL_DOMAIN" ]; then
             echo "::error::Smoke test failed: the deployment did not hand over the API outputs"
@@ -196,5 +300,16 @@ jobs:
       # Dev rehearsal of the prod nested stack policies (sets them, reads them back, restores allow-all).
       # A pass is the evidence the owner records in PROD_NESTED_POLICY_REHEARSAL; this workflow never writes that variable.
       - name: Rehearse nested stack policies (cfn_deploy.py check-nested-policy --env dev)
-        if: ${{ inputs.environment == 'dev' && inputs.mode == 'deploy' }}
+        if: ${{ inputs.environment == 'dev' && inputs.mode == 'deploy' && env.IAC_TOOL == 'cloudformation' }}
         run: python aws/scripts/cfn_deploy.py check-nested-policy --env dev
+
+      # Dev rehearsal of the plan guard: both plans must be refused, nothing is applied. The printed
+      # `passed:<digest>:<commit>` line is the evidence the owner copies into PROD_TF_GUARD_REHEARSAL.
+      - name: Rehearse the plan guard (tf_deploy.py rehearse --env dev)
+        if: ${{ inputs.environment == 'dev' && inputs.mode == 'deploy' && env.IAC_TOOL == 'terraform' }}
+        env:
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          TF_VAR_alert_email: ""
+        run: python aws/scripts/tf_deploy.py rehearse --env dev

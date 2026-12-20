@@ -7,3 +7,6 @@ dependabot_known_limitations:
 - path: aws/terraform/environments/**
   reason: Terragrunt environment folders carry only a provider lock file, which Dependabot cannot update.
   ecosystem: terraform
+- path: aws/scripts/tests/fixtures/terraform/**
+  reason: Test fixtures of the Terraform control checks (planted defects); never updated by Dependabot.
+  ecosystem: terraform

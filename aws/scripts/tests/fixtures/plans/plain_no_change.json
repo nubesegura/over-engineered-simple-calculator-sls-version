@@ -1,0 +1,4 @@
+{"format_version":"1.2","resource_changes":[
+{"address":"module.table.aws_dynamodb_table.this","type":"aws_dynamodb_table","change":{"actions":["no-op"]}},
+{"address":"module.kms_key.aws_kms_key.this","type":"aws_kms_key","change":{"actions":["update"]}},
+{"address":"module.layer.aws_lambda_layer_version.this","type":"aws_lambda_layer_version","change":{"actions":["create"]}}]}

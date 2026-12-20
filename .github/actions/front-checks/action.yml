@@ -31,6 +31,10 @@ inputs:
     description: Also check the SAM artifacts bucket (deploy only, "true" or "false")
     required: false
     default: "false"
+  check-state:
+    description: Also run the read-only state bucket checks (state-backed deployments only, "true" or "false")
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -110,3 +114,10 @@ runs:
         args=(--env "$TARGET")
         if [ "$CHECK_BUCKET" = "true" ]; then args+=(--bucket); fi
         python aws/scripts/front_checks.py "${args[@]}"
+
+    - name: State bucket front checks
+      if: ${{ inputs.check-state == 'true' }}
+      shell: bash
+      env:
+        TARGET: ${{ inputs.environment }}
+      run: python aws/scripts/tf_state_checks.py check-state-bucket --env "$TARGET"

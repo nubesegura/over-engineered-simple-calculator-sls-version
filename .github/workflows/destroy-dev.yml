@@ -5,6 +5,9 @@ name: Destroy DEV
 #   2. mode "destroy" needs the repository name typed in "confirm";
 #   3. it runs only from develop (the dev branch) with the dev GitHub environment and the dev AWS account;
 #   4. there is no destroy workflow for prod.
+# The variable IAC_TOOL picks the path (unset = cloudformation): the root stack and its nested stacks, or the state-backed
+# path (per unit, in reverse order: saved destroy plan, guard in destroy mode, apply of that saved plan). Steps of the
+# other path are skipped.
 # Teardown order across the repositories: backends (ecs, sls), then the web page, then shared-resources
 # (certificate and DNS of the API).
 # checkov:skip=CKV_GHA_7: the dispatch inputs (mode, confirm) are intentional and only choose the run mode; deviation GHA-DISPATCH-INPUTS, review by 2027-03-31
@@ -45,8 +48,8 @@ jobs:
     steps:
       - name: Reject an unsupported IaC selector
         run: |
-          if [ "$IAC_TOOL" != "cloudformation" ]; then
-            echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
+          if [ "$IAC_TOOL" != "cloudformation" ] && [ "$IAC_TOOL" != "terraform" ]; then
+            echo "::error::Unsupported value for the IAC_TOOL variable: use cloudformation or terraform. Unset it to use the default (cloudformation)."
             exit 1
           fi
 
@@ -81,9 +84,17 @@ jobs:
           "$RUNNER_TEMP/scripts-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes -r aws/scripts/locks/requirements-runtime.txt
           echo "$RUNNER_TEMP/scripts-venv/bin" >> "$GITHUB_PATH"
 
+      - name: Setup IaC tooling
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: ./.github/actions/setup-iac
+        with:
+          terraform-version: "1.16.2"
+          terragrunt-version: "1.1.5"
+
       # Branch, configuration (names only), OIDC (one hour), account check and the read-only front checks
       # (permissions boundary and old layout; shared with the deploy workflow).
       - name: Front checks
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         uses: ./.github/actions/front-checks
         with:
           environment: dev
@@ -92,8 +103,54 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: gha-destroy-dev-${{ github.run_id }}
 
+      # Same checks plus the read-only checks of the state bucket.
+      - name: Front checks (state-backed)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: ./.github/actions/front-checks
+        with:
+          environment: dev
+          role-arn: ${{ secrets.ROLE_ARN }}
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-destroy-dev-${{ github.run_id }}
+          check-state: "true"
+
+      # Exactly one tool owns the environment. The other tool present fails; the selected tool absent fails with
+      # "nothing to destroy" (plan and destroy alike).
+      - name: Coexistence check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python aws/scripts/tf_coexistence.py check --env dev --tool "$IAC_TOOL" --event "$EVENT" --mode destroy
+
+      # The bucket name is masked as soon as it is read; the next step gets it as TG_STATE_BUCKET.
+      - name: Read the state bucket name
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: |
+          BUCKET=$(aws ssm get-parameter --name /addons/org/tfstate/bucket-name --query Parameter.Value --output text)
+          echo "::add-mask::$BUCKET"
+          if ! [[ "$BUCKET" =~ ^[a-z0-9.-]{3,63}$ ]]; then
+            echo "::error::The state bucket parameter is not a valid bucket name"
+            exit 1
+          fi
+          echo "TG_STATE_BUCKET=$BUCKET" >> "$GITHUB_ENV"
+
+      # No secret reaches this step: TF_VAR_alert_email is empty and TG_DESTROY lets the units read placeholder packages
+      # for destroy plans only. Per unit, in reverse order: inventory from the current state, saved destroy plan, guard in
+      # destroy mode, and in mode destroy the apply of that saved plan (never a fresh destroy). Plan files stay in RUNNER_TEMP.
+      - name: Plan or destroy (state-backed)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          MODE: ${{ inputs.mode }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          TG_DESTROY: "true"
+          TF_VAR_alert_email: ""
+        run: python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE"
+
       # Mode plan only lists the stacks; mode destroy deletes the dev root stack and its nested stacks.
       - name: Plan or destroy
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         env:
           MODE: ${{ inputs.mode }}
         run: |
@@ -123,7 +180,7 @@ jobs:
           AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
           set +e
-          python aws/scripts/post_destroy_check.py --repo-name "${GITHUB_REPOSITORY#*/}" --env dev --region "$AWS_REGION" --retries 4 --wait 60 | tee "$RUNNER_TEMP/post-destroy.txt"
+          python aws/scripts/post_destroy_check.py --repo-name "${GITHUB_REPOSITORY#*/}" --env dev --region "$AWS_REGION" --tool "$IAC_TOOL" --retries 4 --wait 60 | tee "$RUNNER_TEMP/post-destroy.txt"
           rc=${PIPESTATUS[0]}
           {
             echo "### Post-destroy check"
