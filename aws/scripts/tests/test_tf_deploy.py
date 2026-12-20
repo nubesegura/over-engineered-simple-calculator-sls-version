@@ -122,6 +122,9 @@ def test_terragrunt_error_falls_back_to_the_cause_line(tmp_path: Path) -> None:
     )
     code, lines = run(Fake(stderr=err), tmp_path)
     assert code == 1 and "detected no outputs" in lines[-1] and "/work" not in lines[-1]
+    inline = "12:00:01 ERROR  error occurred: dependency x detected no outputs\n\nIf this dependency is read\n"
+    _, lines = run(Fake(stderr=inline), tmp_path)
+    assert "detected no outputs" in lines[-1] and "If this" not in lines[-1]
 
 
 def test_state_lock_error_maps_to_baseline_message(tmp_path: Path) -> None:

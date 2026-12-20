@@ -4,7 +4,7 @@ locals {
   env_vars = read_terragrunt_config(find_in_parent_folders("env.hcl"))
 
   # Mocks serve only offline validation; a deploy never plans with mocks (see TG_ALLOW_MOCKS).
-  mock_commands = get_env("TG_ALLOW_MOCKS", "false") == "true" ? ["validate", "plan"] : ["validate"]
+  mock_commands = get_env("TG_ALLOW_MOCKS", "false") == "true" ? ["validate", "plan", "show"] : ["validate"]
   mock_account  = format("%012d", 0)
 }
 

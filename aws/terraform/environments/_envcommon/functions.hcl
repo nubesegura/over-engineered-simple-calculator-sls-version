@@ -7,7 +7,7 @@ locals {
   # Same formula as root.hcl.
   region_code = replace(local.region, "-", "")
 
-  mock_commands = get_env("TG_ALLOW_MOCKS", "false") == "true" ? ["validate", "plan"] : ["validate"]
+  mock_commands = get_env("TG_ALLOW_MOCKS", "false") == "true" ? ["validate", "plan", "show"] : ["validate"]
   mock_account  = format("%012d", 0)
 
   # Artifact manifest written by the packaging step: { env, artifacts = { <name> = { bucket, key, object_sha256 } } };

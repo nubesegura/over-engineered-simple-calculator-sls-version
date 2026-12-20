@@ -144,8 +144,9 @@ def _error_line(stderr: str) -> str:
     for index, line in enumerate(lines):
         if _TG_ERROR_LOG.search(line):
             following = [t for t in lines[index + 1 :] if t.strip()]
+            inline = re.split(r"error occurred:", line, maxsplit=1)[1].strip() if "error occurred:" in line else ""
             cause = next((m.group(1) for t in following if (m := _TG_CAUSE.match(t))), None)
-            text = cause or (following[0].strip() if following else line.strip())
+            text = inline or cause or (following[0].strip() if following else line.strip())
             return _clean(_ABSOLUTE_PATH.sub(lambda m: m.group(0).rsplit("/", 1)[-1], text))[:200]
     return "no error summary available"
 
