@@ -14,7 +14,9 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github" / "workflows"
-SECURITY_SCAN_SHA256 = "d82bb381475d42f7b34788c33c44939e702e22431e9b321173aa049dce4f14da"
+# security-scan.yml is generated from the rules repository (rules commit af230a1).
+# Update this pin only after a regeneration.
+SECURITY_SCAN_SHA256 = "2201d1e6ea6ab6993378234822e33ecfe3e6c7be82aa6dc1dbf4ad877fee2ee5"
 FORBIDDEN_WORDS = re.compile(r"terraform|terragrunt|route53_zone_id|milestone|\bspec\b", re.IGNORECASE)
 PINNED_ACTION = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 GATE = "github.event_name == 'workflow_dispatch'"
