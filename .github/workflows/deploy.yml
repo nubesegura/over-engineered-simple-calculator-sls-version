@@ -259,6 +259,8 @@ jobs:
           COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
           COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
           TF_VAR_alert_email: ${{ secrets.SUPPORT_EMAIL }}
+          # Mocks only for the review-only preview; must stay empty (not "false") in deploy mode, the script refuses any value.
+          TG_ALLOW_MOCKS: ${{ inputs.mode == 'review-only' && 'true' || '' }}
         run: |
           if [ -n "$TF_VAR_alert_email" ]; then echo "::add-mask::$TF_VAR_alert_email"; fi
           python aws/scripts/tf_deploy.py deploy --env "$TARGET" --mode "$MODE"

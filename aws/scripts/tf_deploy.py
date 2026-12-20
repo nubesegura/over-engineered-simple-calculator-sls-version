@@ -114,6 +114,9 @@ _STATE_ERROR = re.compile(
 )
 _STATE_MESSAGE = "owner action: account baseline (state write or lock denied)"
 _ERROR_PREFIX = re.compile(r"^\W*Error:\s*")
+_TG_ERROR_LOG = re.compile(r"\bERROR\b")
+_TG_CAUSE = re.compile(r"^\s*\*\s*(.+)")
+_ABSOLUTE_PATH = re.compile(r"(?:/[\w.\-]+){2,}")
 OUTPUT_KEYS = ("ApiBaseUrl", "ApiRegionalDomainName")
 FIRST_RUN_LINE = "state write and lock: proven by the deploy role"
 REHEARSAL_VARIABLE = "PROD_TF_GUARD_REHEARSAL"
@@ -131,12 +134,19 @@ def _clean(text: str) -> str:
 
 
 def _error_line(stderr: str) -> str:
-    """Only the Terraform error summary line (or the account-baseline message), redacted."""
+    """Only the Terraform (or Terragrunt) error summary line, or the account-baseline message, redacted."""
     if _STATE_ERROR.search(stderr):
         return _STATE_MESSAGE
     for line in stderr.splitlines():
         if _ERROR_PREFIX.match(line):
             return _clean(_ERROR_PREFIX.sub("", line).strip(" │"))[:200]
+    lines = stderr.splitlines()
+    for index, line in enumerate(lines):
+        if _TG_ERROR_LOG.search(line):
+            following = [t for t in lines[index + 1 :] if t.strip()]
+            cause = next((m.group(1) for t in following if (m := _TG_CAUSE.match(t))), None)
+            text = cause or (following[0].strip() if following else line.strip())
+            return _clean(_ABSOLUTE_PATH.sub(lambda m: m.group(0).rsplit("/", 1)[-1], text))[:200]
     return "no error summary available"
 
 
