@@ -1,0 +1,29 @@
+{
+  "description": "Closed allow-list of the Terraform plan guard (design section 4.2). An entry lets one exact resource address of one type be replaced (create and delete in the same plan). No entry may allow delete or forget, and no type may also be in denylist.json.",
+  "entries": [
+    {
+      "type": "aws_api_gateway_deployment",
+      "address": "module.rest_api.aws_api_gateway_deployment.this",
+      "action": "replace",
+      "reason": "A new deployment is created for every API definition change; the old one is removed after the new one is in use."
+    },
+    {
+      "type": "aws_lambda_layer_version",
+      "address": "module.layer.aws_lambda_layer_version.this",
+      "action": "replace",
+      "reason": "A new layer version per content change; skip_destroy keeps the old versions."
+    },
+    {
+      "type": "aws_wafv2_web_acl_association",
+      "address": "module.rest_api.aws_wafv2_web_acl_association.this[0]",
+      "action": "replace",
+      "reason": "The web ACL ARN changed (account add-ons); the association is replaced, never deleted alone."
+    },
+    {
+      "type": "aws_sns_topic_subscription",
+      "address": "module.errors_topic.aws_sns_topic_subscription.email[0]",
+      "action": "replace",
+      "reason": "The support e-mail changed; the owner confirms the new subscription."
+    }
+  ]
+}

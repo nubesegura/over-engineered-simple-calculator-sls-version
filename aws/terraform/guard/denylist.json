@@ -1,0 +1,17 @@
+{
+  "description": "Types that can never be deleted, replaced or forgotten by a plan and can never be allow-listed (design section 4.2). The single list used by the guard, the threat model and the tests.",
+  "types": [
+    "aws_api_gateway_domain_name",
+    "aws_api_gateway_rest_api",
+    "aws_cloudwatch_event_bus",
+    "aws_cloudwatch_log_group",
+    "aws_dynamodb_table",
+    "aws_iam_role",
+    "aws_kms_alias",
+    "aws_kms_key",
+    "aws_lambda_function",
+    "aws_sns_topic",
+    "aws_sqs_queue",
+    "aws_ssm_parameter"
+  ]
+}

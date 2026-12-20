@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 import post_destroy_check
+import tf_coexistence
 from post_destroy_check import collect
 
 ACCOUNT = "1" * 12
@@ -31,6 +32,8 @@ class FakeAws:
         self.key_state = "PendingDeletion"
         self.denied: str | None = None
         self.commands: list[list[str]] = []
+        self.schedules: dict[str, str | None] = {}  # name -> repo-name tag (None = untagged)
+        self.families: dict[str, str | None] = {}  # family -> repo-name tag (None = untagged)
 
     def __call__(self, args: list[str], profile: str | None, region: str) -> dict[str, Any]:
         self.commands.append(args)
@@ -52,6 +55,16 @@ class FakeAws:
                 return {"ResourceTagMappingList": [{"ResourceARN": arn} for arn in self.tagged]}
             case ["kms", "describe-key"]:
                 return {"KeyMetadata": {"KeyState": self.key_state}}
+            case ["scheduler", "list-schedules"]:
+                return {"Schedules": [{"Name": name, "Arn": f"arn:sched:{name}"} for name in self.schedules]}
+            case ["scheduler", "list-tags-for-resource"]:
+                repo = self.schedules[args[-1].removeprefix("arn:sched:")]
+                return {"Tags": [] if repo is None else [{"Key": "repo-name", "Value": repo}]}
+            case ["ecs", "list-task-definition-families"]:
+                return {"families": list(self.families)}
+            case ["ecs", "describe-task-definition"]:
+                repo = self.families[args[3]]
+                return {"tags": [] if repo is None else [{"key": "repo-name", "value": repo}]}
         return {}
 
 
@@ -69,6 +82,7 @@ def namespace() -> argparse.Namespace:
         profile=None,
         region="us-east-2",
         context="oecalc",
+        tool="cloudformation",
     )
 
 
@@ -111,10 +125,44 @@ def test_a_key_pending_deletion_is_expected_and_another_state_fails(fake_aws: Fa
     assert expected == []
 
 
+@pytest.mark.parametrize(
+    ("present", "bucket", "left", "error"),
+    [
+        (False, "b", [], ""),
+        (True, "b", [("terraform state", "a unit state still holds managed resources")], ""),
+        (False, None, [], "cannot be proven"),
+    ],
+)
+def test_terraform_mode_needs_every_state_empty_and_keeps_the_expected_leftovers(
+    fake_aws: FakeAws, monkeypatch: pytest.MonkeyPatch, present: bool, bucket: str | None, left: list[Any], error: str
+) -> None:
+    monkeypatch.setattr(post_destroy_check, "make_client_factory", lambda profile: None)
+    monkeypatch.setattr(tf_coexistence, "state_bucket", lambda factory: bucket)
+    monkeypatch.setattr(tf_coexistence, "terraform_present", lambda env, factory, name: present)
+    fake_aws.layer_versions, fake_aws.tagged = [LAYER_ARN], [KEY_ARN]
+    args = namespace()
+    args.tool = "terraform"
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            collect(args)
+        return
+    found, expected, _, _ = collect(args)
+    assert found == left and len(expected) == 2
+    assert not [cmd for cmd in fake_aws.commands if cmd[0] == "cloudformation"]
+
+
 def test_any_other_tagged_resource_fails(fake_aws: FakeAws) -> None:
     fake_aws.tagged = [QUEUE_ARN]
     left, _, _, _ = collect(namespace())
     assert left == [("tagged resource", "sqs:queue-fake")]
+
+
+def test_schedules_and_task_definitions_are_not_read(fake_aws: FakeAws) -> None:
+    """This repository creates neither; the family's container resources in the same account are not leftovers."""
+    fake_aws.schedules = {"evs-useast2-oecalc-ecs-nat-on-dev": "another-repository"}
+    fake_aws.families = {"ecst-useast2-oecalc-ecs-add-dev": "another-repository"}
+    assert collect(namespace())[0] == []
+    assert not [cmd for cmd in fake_aws.commands if cmd[0] in ("scheduler", "ecs")]
 
 
 def test_a_denied_read_of_the_root_stack_stops_the_check(fake_aws: FakeAws) -> None:
@@ -132,9 +180,9 @@ def test_a_denied_read_of_the_root_stack_is_not_a_clean_destroy(
 
 
 def test_a_denied_read_of_a_secondary_check_is_skipped_not_hidden(fake_aws: FakeAws) -> None:
-    fake_aws.denied = "scheduler"
+    fake_aws.denied = "secretsmanager"
     _, _, _, skipped = collect(namespace())
-    assert skipped == ["scheduler"]
+    assert skipped == ["secrets"]
 
 
 def test_another_read_error_stops_the_check(fake_aws: FakeAws) -> None:

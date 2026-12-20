@@ -65,6 +65,7 @@ jobs:
     name: AWS IaC (Terraform, Terragrunt & SAM)
     if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -75,54 +76,21 @@ jobs:
           terraform-version: ${{ env.TERRAFORM_VERSION }}
           terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
 
-      - name: Terraform Format
-        run: terraform fmt -check -recursive aws/terraform/modules
+      # No credentials: formatting, offline validation (mocks) and terraform test with mocked providers.
+      # The commands live in scripts/ci_local.sh (bash scripts/ci_local.sh terraform runs all three locally).
+      - name: Terraform and Terragrunt Format
+        run: bash scripts/ci_local.sh terraform-fmt
 
-      - name: Terragrunt HCL Format
-        working-directory: aws/terraform/environments
-        run: terragrunt hcl fmt --check
-
-      - name: Validate mandatory tags in root.hcl
-        working-directory: aws/terraform/environments
+      - name: Validate mandatory tags and S3 remote state in root.hcl
         env:
           REPO_NAME: ${{ github.event.repository.name }}
-        run: |
-          for key in team-owner project-name app-name repo-name env-type; do
-            if ! grep -qE "^\s*\"$key\"\s*=" root.hcl; then
-              echo "::error file=aws/terraform/environments/root.hcl::Mandatory tag '$key' is missing from mandatory_tags"
-              exit 1
-            fi
-          done
-          if ! grep -qE "\"repo-name\"\s*=\s*\"$REPO_NAME\"" root.hcl; then
-            echo "::error file=aws/terraform/environments/root.hcl::Tag 'repo-name' does not match the repository name ($REPO_NAME)"
-            exit 1
-          fi
-          echo "Mandatory tags present; repo-name = $REPO_NAME"
+        run: bash scripts/ci_local.sh terraform-root
 
-      - name: Validate S3 remote state
-        working-directory: aws/terraform/environments
-        run: |
-          if ! grep -qE '^\s*backend\s*=\s*"s3"' root.hcl; then
-            echo "::error file=aws/terraform/environments/root.hcl::The S3 remote_state backend is missing or commented out"
-            exit 1
-          fi
-          echo "S3 remote state configured"
+      - name: Terraform Validate (every module and unit)
+        run: bash scripts/ci_local.sh terraform-validate
 
-      - name: Terraform Validate (every module)
-        run: |
-          set -euo pipefail
-          # Each module is validated in a clean copy, without its lock file, so the working tree stays untouched.
-          work="$RUNNER_TEMP/terraform-modules"
-          rm -rf "$work"
-          mkdir -p "$work"
-          for module in aws/terraform/modules/*/; do
-            name="$(basename "$module")"
-            echo "Validating $name"
-            mkdir "$work/$name"
-            tar -C "$module" --exclude=.terraform --exclude=.terraform.lock.hcl -cf - . | tar -C "$work/$name" -xf -
-            terraform -chdir="$work/$name" init -backend=false -input=false
-            terraform -chdir="$work/$name" validate
-          done
+      - name: Terraform Test (every module)
+        run: bash scripts/ci_local.sh terraform-test
 
   # Offline: no AWS credentials. Tools are pinned; checkov reads the skips declared in each
   # resource Metadata.
@@ -213,13 +181,18 @@ jobs:
       - name: Install Dependencies
         run: pip install -r requirements-dev.txt
 
-      - name: Ruff (lint and format)
+      # The checks live in scripts/ci_local.sh so the same commands run locally (bash scripts/ci_local.sh scripts).
+      - name: Ruff, Mypy (strict) and Pytest (coverage >= 85%)
+        working-directory: .
+        run: bash scripts/ci_local.sh scripts
+
+      # Pull requests only (the event is inherited from ci.yml): a diff that touches the guard policy or the
+      # guard code needs the label guard-change. The pinned digest is checked by the tests above.
+      - name: Guard change label
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          ruff check .
-          ruff format --check .
-
-      - name: Mypy (strict)
-        run: mypy .
-
-      - name: Pytest (coverage >= 85%)
-        run: pytest
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git diff --name-only "$BASE_SHA" HEAD | python aws/scripts/tf_guard.py label-gate --event "$GITHUB_EVENT_PATH"

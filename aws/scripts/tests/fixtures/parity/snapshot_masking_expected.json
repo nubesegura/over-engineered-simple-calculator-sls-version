@@ -1,0 +1,12 @@
+{
+  "account": "<account-id>",
+  "own_arn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev",
+  "other_arn": "arn:aws:iam::<account-id>:role/iamr-foreign",
+  "bucket_arn": "arn:aws:s3:::<bucket>",
+  "bucket_uri": "<s3-location>",
+  "email": "<email>",
+  "api": "https://<api-id>.execute-api.us-east-2.amazonaws.com/dev",
+  "key": "arn:aws:kms:us-east-2:<account-id>:key/<key-id>",
+  "queue_url": "https://sqs.us-east-2.amazonaws.com/<account-id>/sqs-useast2-oecalc-history-dev",
+  "list": ["keep", "contact <email>"]
+}

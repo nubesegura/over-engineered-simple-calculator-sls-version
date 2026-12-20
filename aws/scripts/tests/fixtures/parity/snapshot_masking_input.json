@@ -1,0 +1,12 @@
+{
+  "account": "123456789012",
+  "own_arn": "arn:aws:sqs:us-east-2:123456789012:sqs-useast2-oecalc-history-dev",
+  "other_arn": "arn:aws:iam::210987654321:role/iamr-foreign",
+  "bucket_arn": "arn:aws:s3:::bkt-private-artifacts-example/code.zip",
+  "bucket_uri": "s3://bkt-private-artifacts-example/code.zip",
+  "email": "someone.private@corp-example.net",
+  "api": "https://my-api-id-1.execute-api.us-east-2.amazonaws.com/dev",
+  "key": "arn:aws:kms:us-east-2:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+  "queue_url": "https://sqs.us-east-2.amazonaws.com/123456789012/sqs-useast2-oecalc-history-dev",
+  "list": ["keep", "contact someone.private@corp-example.net"]
+}

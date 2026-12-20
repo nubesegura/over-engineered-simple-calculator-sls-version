@@ -6,19 +6,48 @@ This directory manages multi-environment, multi-region deployments for the AWS s
 
 ```
 aws/terraform/environments/
-├── root.hcl                          # Global Terragrunt root: provider, remote state, naming inputs
-├── common/                           # DRY unit configurations shared by all environments and regions
+├── root.hcl                          # Terragrunt root: backend, provider, protection profile
+├── naming.hcl                        # Workload context used in names
+├── _envcommon/                       # One file per unit, shared by every environment: security, messaging, data, functions, api
 ├── README.md                         # This guide
 ├── dev/
-│   ├── env.hcl                       # Environment-level settings (dev account, tags, alert email)
-│   ├── _global/                      # Account-wide resources (IAM roles, global Route 53)
+│   ├── env.hcl                       # Every value that differs per environment (see below)
 │   └── us-east-2/                    # Primary active region
 │       ├── region.hcl                # Regional settings: locals { aws_region = "us-east-2" }
-│       ├── platform/                 # Foundational units (data, messaging, security, sqs-history)
-│       ├── services/                 # Application compute units (calc-*, history-*, layers)
-│       └── edge/                     # API entrypoint (api)
-└── prod/                             # Production environment (identical structure, prod account)
+│       ├── platform/{security,messaging,data}/
+│       ├── services/functions/
+│       └── edge/api/
+└── prod/                             # Same five units, prod account
 ```
+
+## Environment values and runtime inputs
+
+`env.hcl` holds exactly the CloudFormation parameter values in snake case (equal to
+`aws/cloudformation/parameters/<env>-us-east-2.json` when the file was written; there is no automatic synchronization,
+backlog IB-06): `log_retention_days`, `kms_deletion_window_days`, `table_point_in_time_recovery`,
+`table_deletion_protection`, `table_contributor_insights`, `enable_xray`, `api_throttling_rate_limit`,
+`api_throttling_burst_limit`, `cors_allow_origin`, `api_domain_name`, `event_archive_retention_days`,
+`permissions_boundary_name` and `web_acl_ssm_name` (`null` in dev, `""` in prod, as in `stacks.json`; not read yet,
+backlog IB-10). Plus `env`, `aws_region` and the two Cognito values below.
+
+Runtime values are never written in a file. They are read with `get_env("<NAME>")` and **no default**, so a missing
+value stops the run:
+
+| Variable | Read in | Meaning |
+|---|---|---|
+| `AWS_ACCOUNT_ID` | `root.hcl` | account the provider accepts (`allowed_account_ids`) |
+| `TG_STATE_BUCKET` | `root.hcl` | state bucket of the account baseline |
+| `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | `env.hcl` | user pool of the API authorizer |
+
+The support e-mail is read by no HCL file; it reaches the `messaging` component only as `TF_VAR_alert_email`. Local
+manual runs export these variables (there is no `secrets.yml` fallback any more).
+`aws/scripts/tests/terraform/test_tf_envvalues.py` checks the names and types of `env.hcl`, the `get_env` calls, and
+that no e-mail literal or placeholder account number is in the tracked files.
+
+`apply` and `plan` of `functions` and `api` need the artifact manifest `.build/terraform/artifacts-<env>.json` from
+`aws/scripts/tf_package.py`: no manifest, a manifest of another environment or one without exactly the seven expected
+packages fails by design. `TG_DESTROY=true` (placeholder packages) is accepted only by `plan -destroy` and `apply <saved plan file>`;
+a bare `destroy`, an `apply` without a plan file and a plan that is not a destroy plan are refused.
 
 ## How Multi-Region Works
 
@@ -49,14 +78,14 @@ To add a secondary region (e.g., `us-west-2` for disaster recovery or latency op
 
 3. **Instantiate Regional Units:**
    Copy or symlink the required unit folders (`platform/`, `services/`, `edge/`) from `us-east-2/` into `us-west-2/`.
-   Each unit's `terragrunt.hcl` simply includes `root.hcl` and `common/<unit>.hcl`:
+   Each unit's `terragrunt.hcl` simply includes `root.hcl` and `_envcommon/<unit>.hcl`:
    ```hcl
    include "root" {
      path = find_in_parent_folders("root.hcl")
    }
 
    include "envcommon" {
-     path = "${dirname(find_in_parent_folders("root.hcl"))}/common/<unit>.hcl"
+     path = "${dirname(find_in_parent_folders("root.hcl"))}/_envcommon/<unit>.hcl"
    }
    ```
 

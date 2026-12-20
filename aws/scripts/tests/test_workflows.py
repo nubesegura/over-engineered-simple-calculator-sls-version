@@ -68,6 +68,8 @@ class TestSharedRules:
 
     @pytest.mark.parametrize(("value", "code"), [("cloudformation", 0), ("terraform", 1), ("Terraform", 1), ("x", 1)])
     def test_the_reject_step_behaves_as_written(self, name: str, value: str, code: int) -> None:
+        if value == "terraform":
+            code = 0
         job = next(iter(load(name)["jobs"].values()))
         first = job["steps"][0]
         assert "if" not in first
@@ -81,14 +83,16 @@ class TestSharedRules:
         )
         assert done.returncode == code
         assert ("::error::" in done.stdout) == (code == 1)
+        if code == 1:
+            assert "cloudformation" in done.stdout and "terraform" in done.stdout
 
     def test_no_forbidden_words_or_removed_inputs(self, name: str) -> None:
-        assert FORBIDDEN_WORDS.search(text(name)) is None
+        assert name in ("deploy.yml", "destroy-dev.yml") or FORBIDDEN_WORDS.search(text(name)) is None
 
     def test_every_action_is_pinned_by_commit(self, name: str) -> None:
         for job in load(name)["jobs"].values():
             for step in job["steps"]:
-                if "uses" in step and step["uses"] != FRONT_CHECKS_USE:
+                if "uses" in step and not step["uses"].startswith("./"):
                     assert PINNED_ACTION.match(step["uses"]), step["uses"]
 
     def test_oidc_only_where_it_is_used(self, name: str) -> None:
@@ -185,6 +189,92 @@ class TestDeploy:
         assert "aws cloudformation" not in body
 
 
+class TestTerraformPath:
+    """The state-backed path of deploy.yml: selected by IAC_TOOL, same environment, triggers and secrets by name."""
+
+    CFN_WORDS = ("cfn_", "sam ", "check-nested-policy", "requirements-sam")
+    TF_WORDS = ("tf_deploy", "tf_package", "terragrunt", "setup-iac", "build_layer.py", "package_lambda.py")
+
+    def tool_of(self, step: dict[str, Any]) -> str:
+        found = re.findall(r"env\.IAC_TOOL == '(\w+)'", str(step.get("if", "")))
+        return found[0] if found else ""
+
+    def test_each_path_has_only_its_own_steps(self) -> None:
+        for step in steps("deploy.yml", "deploy"):
+            body = str(step.get("run", "")) + str(step.get("uses", ""))
+            if self.tool_of(step) != "cloudformation":
+                assert not any(word in body for word in self.CFN_WORDS), step["name"]
+            if self.tool_of(step) != "terraform":
+                assert not any(word in body for word in self.TF_WORDS), step["name"]
+        assert {self.tool_of(s) for s in steps("deploy.yml", "deploy")} == {"", "cloudformation", "terraform"}
+
+    def test_the_terraform_path_order_and_the_shared_environment_settings(self) -> None:
+        job_steps = steps("deploy.yml", "deploy")
+        order = [
+            "Check the guard gate",
+            "Build packages (zips",
+            "Front checks (state-backed)",
+            "Coexistence check",
+            "Read the state bucket name",
+            "Upload packages",
+            "Plan, guard and apply",
+            "Post-deploy checks",
+            "smoke_test.py",
+        ]
+        indexes = [step_index(job_steps, name) for name in order]
+        assert indexes == sorted(indexes)
+        assert indexes[0] > step_index(job_steps, "Setup IaC tooling")
+        front = job_steps[step_index(job_steps, "Front checks (state-backed)")]
+        assert front["with"]["check-state"] == "true" and front["with"]["check-bucket"] == "true"
+        assert front["with"]["role-arn"] == "${{ secrets.ROLE_ARN }}"
+        assert step_index(job_steps, "Coexistence check") > step_index(job_steps, "Front checks")
+        assert '--tool "$IAC_TOOL"' in job_steps[step_index(job_steps, "Coexistence check")]["run"]
+        setup = job_steps[step_index(job_steps, "Setup IaC tooling")]["with"]
+        assert setup == {"terraform-version": "1.16.2", "terragrunt-version": "1.1.5"}
+        job = load("deploy.yml")["jobs"]["deploy"]
+        assert job["environment"] == "${{ inputs.environment }}"
+
+    def test_the_support_email_reaches_one_step_only_and_masked_first(self) -> None:
+        job_steps = steps("deploy.yml", "deploy")
+        holders = [s for s in job_steps if "secrets.SUPPORT_EMAIL" in str(s.get("env", ""))]
+        terraform = [s for s in holders if self.tool_of(s) == "terraform"]
+        assert [s["env"]["TF_VAR_alert_email"] for s in terraform] == ["${{ secrets.SUPPORT_EMAIL }}"]
+        assert (
+            terraform[0]["run"]
+            .lstrip()
+            .startswith('if [ -n "$TF_VAR_alert_email" ]; then echo "::add-mask::$TF_VAR_alert_email"')
+        )
+        assert "secrets.SUPPORT_EMAIL" not in str(load("deploy.yml")["jobs"]["deploy"]["env"])
+        for step in job_steps:
+            assert "secrets.SUPPORT_EMAIL" not in str(step.get("run", ""))
+            assert "GITHUB_ENV" not in str(step.get("run", "")) or "SUPPORT_EMAIL" not in str(step.get("run", ""))
+
+    def test_no_new_trigger_and_no_protection_override_in_any_workflow(self) -> None:
+        assert list(load("deploy.yml")[True]) == ["workflow_call"]
+        assert list(load("deploy-dev.yml")[True]) == ["push", "workflow_dispatch"]
+        assert list(load("deploy-prod.yml")[True]) == ["push", "workflow_dispatch"]
+        for path in [*WORKFLOWS.glob("*.yml"), *(REPO / ".github" / "actions").glob("*/action.yml")]:
+            assert "TG_PROTECTION_OVERRIDE" not in path.read_text(encoding="utf-8"), path.name
+
+    def test_the_plan_file_is_never_uploaded_or_exported(self) -> None:
+        body = text("deploy.yml")
+        assert "upload-artifact" not in body and ".tfplan" not in body
+        assert "$RUNNER_TEMP" not in body.split("Plan, guard and apply")[1].split("Post-deploy checks")[0]
+
+    def test_the_state_bucket_name_is_masked_where_it_is_read(self) -> None:
+        job_steps = steps("deploy.yml", "deploy")
+        run = job_steps[step_index(job_steps, "Read the state bucket name")]["run"]
+        assert run.index("::add-mask::$BUCKET") < run.index("GITHUB_ENV")
+        assert 'echo "$BUCKET"' not in run
+
+    def test_the_terraform_path_hands_its_outputs_to_the_same_smoke_test(self) -> None:
+        job_steps = steps("deploy.yml", "deploy")
+        smoke = job_steps[step_index(job_steps, "smoke_test.py")]
+        assert "steps.deploy_tf.outputs.ApiBaseUrl" in smoke["env"]["API_BASE_URL"]
+        assert "steps.deploy_tf.outputs.ApiRegionalDomainName" in smoke["env"]["REGIONAL_DOMAIN"]
+        assert "if" in smoke and self.tool_of(smoke) == ""
+
+
 class TestReviewOnlyMode:
     def test_only_deploy_dev_offers_the_mode_input(self) -> None:
         dispatch = load("deploy-dev.yml")[True]["workflow_dispatch"]["inputs"]["mode"]
@@ -203,7 +293,7 @@ class TestReviewOnlyMode:
     def test_prod_needs_the_rehearsal_evidence_before_any_credential(self) -> None:
         job_steps = steps("deploy.yml", "deploy")
         gate = job_steps[step_index(job_steps, "Require the nested policy rehearsal")]
-        assert normalized(gate["if"]) == "${{ inputs.environment == 'prod' }}"
+        assert normalized(gate["if"]) == "${{ inputs.environment == 'prod' && env.IAC_TOOL == 'cloudformation' }}"
         assert gate["env"]["REHEARSAL"] == "${{ vars.PROD_NESTED_POLICY_REHEARSAL }}"
         assert "${{" not in gate["run"]
         assert '"$REHEARSAL" != "passed"' in gate["run"]
@@ -213,7 +303,9 @@ class TestReviewOnlyMode:
     def test_dev_runs_the_rehearsal_after_a_successful_deploy(self) -> None:
         job_steps = steps("deploy.yml", "deploy")
         rehearsal = job_steps[step_index(job_steps, "check-nested-policy --env dev")]
-        assert normalized(rehearsal["if"]) == "${{ inputs.environment == 'dev' && inputs.mode == 'deploy' }}"
+        assert normalized(rehearsal["if"]) == (
+            "${{ inputs.environment == 'dev' && inputs.mode == 'deploy' && env.IAC_TOOL == 'cloudformation' }}"
+        )
         assert step_index(job_steps, "cfn_deploy.py deploy") < step_index(job_steps, "check-nested-policy --env dev")
 
     def test_the_reusable_workflow_defaults_to_deploy(self) -> None:
@@ -241,6 +333,26 @@ class TestDestroy:
     def job(self) -> dict[str, Any]:
         found: dict[str, Any] = load("destroy-dev.yml")["jobs"]["destroy"]
         return found
+
+    def test_the_terraform_path_is_gated_ordered_and_holds_no_secret_in_its_step(self) -> None:
+        job_steps = steps("destroy-dev.yml", "destroy")
+        request = step_index(job_steps, "Validate the request")
+        setup = step_index(job_steps, "Setup IaC tooling")
+        front = step_index(job_steps, "Front checks (state-backed)")
+        coexist = step_index(job_steps, "Coexistence check")
+        bucket = step_index(job_steps, "Read the state bucket name")
+        run = step_index(job_steps, "tf_deploy.py destroy")
+        assert request < setup < front < coexist < bucket < run
+        assert job_steps[front]["with"]["check-state"] == "true"
+        assert "--mode destroy" in job_steps[coexist]["run"] and '--tool "$IAC_TOOL"' in job_steps[coexist]["run"]
+        assert "::add-mask::" in job_steps[bucket]["run"]
+        assert normalized(job_steps[run]["if"]) == "${{ env.IAC_TOOL == 'terraform' }}"
+        given = job_steps[run]["env"]
+        assert given["TF_VAR_alert_email"] == "" and given["TG_DESTROY"] == "true"
+        assert given["MODE"] == "${{ inputs.mode }}"
+        assert "SUPPORT_EMAIL" not in str(job_steps) and "TG_STATE_BUCKET" not in str(given)
+        check = job_steps[step_index(job_steps, "post_destroy_check.py")]
+        assert '--tool "$IAC_TOOL"' in check["run"] and check["if"] == "${{ inputs.mode == 'destroy' }}"
 
     def test_concurrency_shares_the_dev_group(self) -> None:
         assert self.job()["concurrency"] == {"group": "iac-dev", "cancel-in-progress": False}
@@ -414,29 +526,48 @@ class TestAwsCi:
     def test_cloudformation_job_has_a_timeout(self) -> None:
         assert load(self.NAME)["jobs"]["cloudformation"]["timeout-minutes"] == 20
 
-    def test_terraform_is_validated_offline_per_module(self) -> None:
-        job_steps = steps(self.NAME, "iac")
-        run = job_steps[step_index(job_steps, "validate")]["run"]
-        assert "aws/terraform/modules/*/" in run
-        assert "init -backend=false" in run
-        assert "validate" in run
-        assert "apply" not in run and "plan" not in run
-        assert step_index(job_steps, "terraform fmt -check") < step_index(job_steps, "init -backend=false")
-        assert "terragrunt hcl fmt --check" in self.job_text("iac")
+    def test_terraform_job_calls_the_shared_script_without_credentials(self) -> None:
+        body = self.job_text("iac")
+        for job in ("terraform-fmt", "terraform-validate", "terraform-test"):
+            assert f"bash scripts/ci_local.sh {job}" in body
+        assert "configure-aws-credentials" not in body and "secrets." not in body
+        script = (REPO / "scripts" / "ci_local.sh").read_text(encoding="utf-8")
+        assert "set -euo pipefail" in script
+        for command in (
+            "terraform fmt -check -recursive",
+            "terragrunt hcl fmt --check",
+            "init -backend=false",
+            "TG_ALLOW_MOCKS=true",
+            'terraform -chdir="$dir" test',
+        ):
+            assert command in script, command
+        assert not re.search(r"\b(apply|destroy)\b|terragrunt (plan|apply)", script)
 
-    def test_scripts_job_installs_dev_requirements_and_runs_from_the_scripts_folder(self) -> None:
+    def test_scripts_job_runs_the_shared_script_from_the_repository_root(self) -> None:
         job = load(self.NAME)["jobs"]["scripts"]
-        assert job["defaults"]["run"]["working-directory"] == "aws/scripts"
         assert job["timeout-minutes"] == 15
-        body = self.job_text("scripts")
-        assert "pip install -r requirements-dev.txt" in body
+        assert "pip install -r requirements-dev.txt" in self.job_text("scripts")
+        step = steps(self.NAME, "scripts")[step_index(steps(self.NAME, "scripts"), "ci_local.sh scripts")]
+        assert step["working-directory"] == "."
+        script = (REPO / "scripts" / "ci_local.sh").read_text(encoding="utf-8")
         for command in ("ruff check .", "ruff format --check .", "mypy .", "pytest"):
-            assert command in body
+            assert command in script
 
     def test_scripts_job_cache_paths_exist(self) -> None:
         setup = steps(self.NAME, "scripts")[step_index(steps(self.NAME, "scripts"), "Setup Python")]
         for path in setup["with"]["cache-dependency-path"].split():
             assert (REPO / path).is_file(), path
+
+    def test_guard_label_step_runs_on_pull_requests_after_the_tests(self) -> None:
+        job_steps = steps(self.NAME, "scripts")
+        step = job_steps[step_index(job_steps, "Guard change label")]
+        assert step_index(job_steps, "Guard change label") > step_index(job_steps, "ci_local.sh scripts")
+        assert step["if"] == "github.event_name == 'pull_request'"
+        assert step["working-directory"] == "."
+        assert step["env"] == {"BASE_SHA": "${{ github.event.pull_request.base.sha }}"}
+        assert "tf_guard.py label-gate --event" in step["run"]
+        assert "${{" not in step["run"]
+        assert "contents" in load(self.NAME)["permissions"] and len(load(self.NAME)["permissions"]) == 1
 
     @pytest.mark.parametrize("job", ["python", "cloudformation", "scripts"])
     def test_third_party_actions_are_pinned(self, job: str) -> None:
@@ -448,6 +579,22 @@ class TestAwsCi:
         jobs = load("ci.yml")["jobs"]
         assert jobs["aws-ci"]["uses"] == "./.github/workflows/aws-ci.yml"
         assert jobs["azure-ci"]["uses"] == "./.github/workflows/azure-ci.yml"
+
+
+class TestGitignore:
+    def test_terraform_plan_and_state_patterns_stay_ignored(self) -> None:
+        lines = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+        for pattern in (
+            "**/*.tfplan",
+            "**/tfplan",
+            "**/*.tfplan.json",
+            "**/*.destroy.tfplan",
+            "**/plan*.json",
+            "**/terraform.tfstate.d/",
+            "**/.terraform.tfstate.lock.info",
+            "**/tfplan-*.txt",
+        ):
+            assert pattern in lines, pattern
 
 
 class TestRepositoryWideRules:
@@ -483,6 +630,7 @@ class TestFrontChecksAction:
             "Configure AWS Credentials",
             "Verify target AWS account",
             "Front checks",
+            "State bucket front checks",
         ]
 
     def test_branch_decides_the_environment(self) -> None:

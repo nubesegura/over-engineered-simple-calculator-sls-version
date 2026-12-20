@@ -1,0 +1,71 @@
+{
+  "rules": [
+    {
+      "id": "AD-1",
+      "kind": "process",
+      "reason": "logical ids, nested stacks and Terraform addresses are not part of the snapshot: resources are matched by kind and name"
+    },
+    {
+      "id": "AD-2",
+      "kind": "attribute",
+      "type": "lambda_function",
+      "path": "alias_policy.Statement.*.Sid",
+      "reason": "SAM generates the permission statement ids; principals and source ARNs stay compared"
+    },
+    {
+      "id": "AD-2",
+      "kind": "attribute",
+      "type": "events_rule",
+      "path": "targets.*.Id",
+      "reason": "SAM generates the target ids; target ARNs stay compared"
+    },
+    {
+      "id": "AD-3",
+      "kind": "tag",
+      "type": "*",
+      "tag_prefix": "aws:cloudformation:",
+      "reason": "added by CloudFormation"
+    },
+    {
+      "id": "AD-3",
+      "kind": "tag",
+      "type": "lambda_function",
+      "tag_key": "lambda:createdBy",
+      "reason": "added by SAM"
+    },
+    {
+      "id": "AD-4",
+      "kind": "process",
+      "reason": "stack tags against provider default tags: Terraform may hold a superset, a missing mandatory tag fails (checked by the tag comparison itself)"
+    },
+    {
+      "id": "AD-5",
+      "kind": "process",
+      "reason": "the snapshot holds no code hash or package key (deployed state); package content is compared by the file-content manifests of each package (--package-manifests of parity_compare.py)"
+    },
+    {
+      "id": "AD-6",
+      "kind": "attribute",
+      "type": "lambda_layer",
+      "path": "version_count",
+      "reason": "layer versions are generated per deployment"
+    },
+    {
+      "id": "AD-6",
+      "kind": "attribute",
+      "type": "sns_topic",
+      "path": "subscriptions.*.state",
+      "reason": "confirmation state depends on the recipient"
+    },
+    {
+      "id": "AD-7",
+      "kind": "process",
+      "reason": "partial apply on failure against rollback: engine behavior, not a resource difference"
+    },
+    {
+      "id": "AD-8",
+      "kind": "process",
+      "reason": "CloudFormation-only controls (stack policies, termination protection, Rules) are replaced by the Terraform controls"
+    }
+  ]
+}

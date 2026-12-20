@@ -10,7 +10,12 @@
 4. Known and expected residues are labelled, not hidden: retained base layer versions, KMS keys pending deletion,
    secrets scheduled for deletion.
 
+Terraform mode (`--tool terraform`): instead of the root stack, every state object of the environment must hold no
+managed resource (state read through `tf_coexistence`; a missing state-bucket parameter or an unreadable state
+fails). Retained layer versions and the KMS key in PendingDeletion stay expected leftovers; anything else fails.
+
 Usage: python post_destroy_check.py --repo-name <repository> --env dev [--profile P] [--region us-east-2] [--context oecalc]
+       [--tool cloudformation|terraform]
 Exit code 0 when nothing unexpected is left, 1 otherwise, 2 when a read fails. Only list and describe calls are made.
 """
 
@@ -25,6 +30,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+import tf_coexistence
+from iac_common import make_client_factory
 
 CLOUDFORMATION_ROOT = Path(__file__).resolve().parents[1] / "cloudformation"
 STACKS_FILE = CLOUDFORMATION_ROOT / "templates" / "stacks.json"
@@ -198,6 +206,17 @@ def collect(
 
     root_stack, base_layer = registry(a.env)
 
+    def terraform_state_empty() -> None:
+        factory = make_client_factory(a.profile)
+        try:
+            bucket = tf_coexistence.state_bucket(factory)
+            if bucket is None:
+                raise RuntimeError("the state bucket parameter does not exist: the empty state cannot be proven")
+            if tf_coexistence.terraform_present(a.env, factory, bucket):
+                left.append(("terraform state", "a unit state still holds managed resources"))
+        except tf_coexistence.CoexistenceError as exc:
+            raise RuntimeError(str(exc)) from exc
+
     def root_stack_gone() -> None:
         try:
             stack = aws(["cloudformation", "describe-stacks", "--stack-name", root_stack], a.profile, a.region)[
@@ -215,19 +234,6 @@ def collect(
         expected.extend(
             ("lambda layer version (retained)", short(v["LayerVersionArn"])) for v in found.get("LayerVersions", [])
         )
-
-    def schedules() -> None:
-        for s in aws(["scheduler", "list-schedules"], a.profile, a.region).get("Schedules", []):
-            if a.context in s["Name"] and s["Name"].endswith(suffix):
-                left.append(("scheduler schedule", s["Name"]))
-
-    def task_definitions() -> None:
-        fam = aws(
-            ["ecs", "list-task-definition-families", "--status", "ACTIVE"],
-            a.profile,
-            a.region,
-        ).get("families", [])
-        left.extend(("ecs task definition (active)", f) for f in fam if a.context in f and f.endswith(suffix))
 
     def iam_roles() -> None:
         for r in aws(["iam", "list-roles"], a.profile, a.region).get("Roles", []):
@@ -283,17 +289,17 @@ def collect(
                 if tags.get("repo-name", a.repo_name) == a.repo_name:
                     left.append(("log group", name))
 
+    # No scheduler or ECS checks: this repository creates neither, and the names of the family's other
+    # repositories in the same account match the same filter (EventBridge schedules cannot carry tags).
     for name, fn in (
         ("base layer versions", layer_versions),
-        ("scheduler", schedules),
-        ("ecs task definitions", task_definitions),
         ("iam roles", iam_roles),
         ("secrets", secrets),
         ("log groups", log_groups),
     ):
         optional(name, fn)
     # The proof that the stack is gone: an unreadable answer is never a clean destroy (no skip).
-    root_stack_gone()
+    (terraform_state_empty if a.tool == "terraform" else root_stack_gone)()
     return left, expected, stale, skipped
 
 
@@ -314,6 +320,7 @@ def main() -> int:
         default=1,
         help="passes while something is left (deletes can lag)",
     )
+    ap.add_argument("--tool", choices=("cloudformation", "terraform"), default="cloudformation")
     ap.add_argument("--wait", type=int, default=60, help="seconds between passes")
     a = ap.parse_args()
     try:

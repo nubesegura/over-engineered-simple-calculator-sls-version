@@ -18,8 +18,17 @@ APPLY_REVIEW_SKIP = [
     8,
 ]  # review-only: no execution, no post-deploy, no smoke test, no rehearsal
 APPLY_PROD_SKIP = [8]  # the nested policy rehearsal runs only in dev
-PLAN_SKIP = [1, 2, 3]  # delete, notice and post-destroy check run only in mode destroy
-DESTROY_SKIP = [0]  # the stack list runs only in mode plan
+PLAN_SKIP = [2, 3, 4]  # delete, notice and post-destroy check run only in mode destroy
+DESTROY_SKIP = [1]  # the stack list runs only in mode plan
+TF_APPLY_REVIEW_SKIP = [
+    2,
+    3,
+    4,
+    5,
+]  # review-only: no apply, no post-deploy, no smoke test, no rehearsal
+TF_APPLY_PROD_SKIP = [5]  # the plan guard rehearsal runs only in dev
+TF_PLAN_SKIP = [3, 4, 5]  # apply, notice and post-destroy check run only in mode destroy
+SCRIPTS_NO_PR_SKIP = [3]  # the guard change label runs only on pull requests
 
 
 def ci(
@@ -40,6 +49,8 @@ def ci(
         ("docs", "docs", 8, via),
     ):
         d: dict[str, Any] = {"id": i, "stage": s, "lane": lane, "via": v}
+        if i == "awsscr" and via != "ci.yml":
+            d["skip"] = SCRIPTS_NO_PR_SKIP
         if i == fail:
             d.update(outcome="failed", failAt=at, note=note)
         out.append(d)
@@ -62,38 +73,41 @@ def dep(
     at: int | None = None,
     note: str | None = None,
     outcome: str | None = None,
+    tool: str = "cloudformation",
 ) -> list[dict[str, Any]]:
     """The three parts of the deploy job of deploy.yml, after every job of ci.yml.
 
     fail: guard, front or apply (the part that fails at task index `at`).
+    tool: the IAC_TOOL path (cloudformation or terraform); each path has its own three stages.
     """
+    tf = tool == "terraform"
     g: dict[str, Any] = {
         "id": "dguard",
-        "stage": "d_guard",
+        "stage": "t_guard" if tf else "d_guard",
         "lane": 0,
         "after": CI_LAST,
         "via": via,
     }
     f: dict[str, Any] = {
         "id": "dfront",
-        "stage": "d_front",
+        "stage": "t_front" if tf else "d_front",
         "lane": 0,
         "after": ["dguard"],
         "via": via,
     }
     a: dict[str, Any] = {
         "id": "dapply",
-        "stage": "d_apply",
+        "stage": "t_apply" if tf else "d_apply",
         "lane": 0,
         "after": ["dfront"],
         "via": via,
     }
-    if env == "dev":
+    if env == "dev" and not tf:
         g["skip"] = GUARD_DEV_SKIP
     if mode == "review-only":
-        a["skip"] = APPLY_REVIEW_SKIP
+        a["skip"] = TF_APPLY_REVIEW_SKIP if tf else APPLY_REVIEW_SKIP
     elif env == "prod":
-        a["skip"] = APPLY_PROD_SKIP
+        a["skip"] = TF_APPLY_PROD_SKIP if tf else APPLY_PROD_SKIP
     g["note"] = "Every guard passes and the offline build is ready; no AWS credentials exist yet."
     f["note"] = (
         "The job now holds a one-hour session of the deployment role of the verified account."
@@ -114,7 +128,9 @@ def dep(
         a.update(outcome="failed", failAt=at, note=note)
     else:
         a["note"] = note or (
-            "The change set passes the guard and the integrity check, runs, and the smoke test gets 401."
+            "Every unit plan passes the guard and is applied, the post-deploy checks pass and the smoke test gets 401."
+            if tf
+            else "The change set passes the guard and the integrity check, runs, and the smoke test gets 401."
         )
     return [g, f, a]
 
@@ -230,7 +246,7 @@ pr(
     "Mandatory tag missing",
     "root.hcl of aws/terraform/environments lost a mandatory tag, or repo-name differs from the repository name.",
     "Red; the later tasks of the job do not run; the other jobs still finish.",
-    ci("ci.yml", "awsiac", 4, "The tag check fails; the later tasks of the job do not run."),
+    ci("ci.yml", "awsiac", 3, "The tag check fails; the later tasks of the job do not run."),
 )
 pr(
     "pr-cfn",
@@ -349,6 +365,48 @@ dev(
     mode="review-only",
 )
 dev(
+    "dev-tf-deploy",
+    "Terraform path, deploy",
+    "Run workflow on Deploy DEV with the variable IAC_TOOL = terraform and mode deploy. The CloudFormation steps are skipped; the packages are built offline, uploaded, and every Terragrunt unit is planned, guarded and applied in order.",
+    "dev is updated unit by unit; the post-deploy checks and the smoke test pass; the plan guard rehearsal prints the evidence line for prod.",
+    ci(V) + dep(V, tool="terraform"),
+)
+dev(
+    "dev-tf-review",
+    "Terraform path, review only",
+    "IAC_TOOL = terraform and mode review-only: every unit is planned and guarded, nothing is applied.",
+    "Green; dev keeps its version.",
+    ci(V)
+    + dep(
+        V,
+        mode="review-only",
+        tool="terraform",
+        note="Every plan passes the guard; nothing is applied and nothing runs after it.",
+    ),
+    mode="review-only",
+)
+dev(
+    "dev-tf-guard",
+    "Terraform plan refused",
+    "IAC_TOOL = terraform; the plan of a unit would replace or destroy a protected resource.",
+    "Red; that unit is not applied (earlier units stay applied) and dev keeps the rest of its version.",
+    ci(V)
+    + dep(
+        V,
+        tool="terraform",
+        fail="apply",
+        at=1,
+        note="The guard refuses the saved plan of the unit.",
+    ),
+)
+dev(
+    "dev-coexist",
+    "Both tools own dev",
+    "The selected tool is CloudFormation, but a Terraform state of dev still holds managed resources (or the reverse with IAC_TOOL = terraform).",
+    "Red, read-only, before any change: exactly one tool may own the environment.",
+    ci(V) + dep(V, fail="front", at=5, note="tf_coexistence.py finds the other tool present."),
+)
+dev(
     "dev-ci",
     "CI fails, nothing deployed",
     "A manual run (or a push with DEPLOY_ON_PUSH = 'true') whose AWS tests fail inside ci.yml.",
@@ -359,8 +417,8 @@ dev(
 dev(
     "dev-tool",
     "IAC_TOOL set to another value",
-    "The variable IAC_TOOL holds a value other than cloudformation, for example terraform.",
-    "Red before any AWS call. Unset IAC_TOOL (the default is cloudformation) and run again.",
+    "The variable IAC_TOOL holds a value other than cloudformation or terraform, for example a typo.",
+    "Red before any AWS call. Unset IAC_TOOL (the default is cloudformation) or fix the value and run again.",
     ci(V) + dep(V, fail="guard", at=0, note="The selector check rejects the value."),
 )
 dev(
@@ -469,6 +527,23 @@ prod(
     ci(P) + dep(P, "prod"),
 )
 prod(
+    "prod-tf",
+    "Terraform path, manual run",
+    "Run workflow on Deploy PROD from main with IAC_TOOL = terraform in the prod environment and PROD_TF_GUARD_REHEARSAL carrying the current guard digest.",
+    "prod is updated unit by unit through guarded saved plans; the post-deploy checks and the smoke test pass.",
+    ci(P) + dep(P, "prod", tool="terraform"),
+)
+prod(
+    "prod-tf-gate",
+    "Terraform guard gate closed",
+    "IAC_TOOL = terraform and PROD_TF_GUARD_REHEARSAL is unset or carries another guard digest than the one recomputed.",
+    "Red before any AWS call. Run the dev deploy, copy its rehearsal line into the variable and run again.",
+    ci(P)
+    + dep(
+        P, "prod", tool="terraform", fail="guard", at=6, note="tf_deploy.py gate refuses the run."
+    ),
+)
+prod(
     "prod-rehearsal",
     "Rehearsal not recorded",
     "PROD_NESTED_POLICY_REHEARSAL is not 'passed': the dev rehearsal of the nested stack policies has not been recorded by the owner.",
@@ -500,24 +575,34 @@ def x(
     fail: str | None = None,
     at: int | None = None,
     note: str | None = None,
+    tool: str = "cloudformation",
 ) -> None:
+    tf = tool == "terraform"
     g: dict[str, Any] = {
         "id": "xg",
-        "stage": "x_guard",
+        "stage": "tx_guard" if tf else "x_guard",
         "lane": 0,
         "via": "destroy-dev.yml",
         "note": "The request, the configuration and the account pass.",
     }
     r: dict[str, Any] = {
         "id": "xr",
-        "stage": "x_run",
+        "stage": "tx_run" if tf else "x_run",
         "lane": 0,
         "after": ["xg"],
         "via": "destroy-dev.yml",
     }
     if mode == "plan":
-        r["skip"] = PLAN_SKIP
-        r["note"] = "Only the list of stacks runs; nothing is destroyed."
+        r["skip"] = TF_PLAN_SKIP if tf else PLAN_SKIP
+        r["note"] = (
+            "Every unit gets a guarded destroy plan; nothing is destroyed."
+            if tf
+            else "Only the list of stacks runs; nothing is destroyed."
+        )
+    elif tf:
+        r["note"] = (
+            "Each unit applies its guarded saved destroy plan, then the read-only check finds nothing left."
+        )
     else:
         r["skip"] = DESTROY_SKIP
         r["note"] = (
@@ -527,7 +612,7 @@ def x(
         g.update(outcome="failed", failAt=at, note=note)
         r = {
             "id": "xr",
-            "stage": "x_run",
+            "stage": "tx_run" if tf else "x_run",
             "lane": 0,
             "after": ["xg"],
             "via": "destroy-dev.yml",
@@ -598,7 +683,7 @@ x(
     "destroy",
     "<repository name>",
     fail="run",
-    at=1,
+    at=2,
     note="The stack deletion fails or times out.",
 )
 x(
@@ -609,8 +694,26 @@ x(
     "destroy",
     "<repository name>",
     fail="run",
-    at=3,
+    at=4,
     note="post_destroy_check.py exits 1 after its retries.",
+)
+x(
+    "x-tf-plan",
+    "Terraform path, plan only",
+    "IAC_TOOL = terraform, default mode plan.",
+    "Each unit gets a saved destroy plan read by the guard; nothing is applied.",
+    "plan",
+    "(empty)",
+    tool="terraform",
+)
+x(
+    "x-tf-destroy",
+    "Terraform path, destroy",
+    "IAC_TOOL = terraform, mode destroy with the repository name typed in confirm.",
+    "Every unit of dev is destroyed from its guarded saved plan; the summary asks to refresh the shared edge and set API_WEIGHT_SLS to 0.",
+    "destroy",
+    "<repository name>",
+    tool="terraform",
 )
 
 # ----------------------------------------------------------------------------- Custom rules scan
@@ -903,7 +1006,7 @@ sec(
 DATA: dict[str, Any] = {
     "title": "Serverless version: GitHub Actions pipelines",
     "subtitle": "Nine workflows: CI, AWS CI, Azure CI, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV, the Custom rules scan and the Security scan",
-    "asOf": "2026-12-15",
+    "asOf": "2026-12-19",
     "source": ".github/workflows/*.yml, .github/actions/setup-iac and front-checks, aws/scripts/ and scripts/; .github/security-scan/; the rules tool of nubesegura-checkov-custom-rules at v1.2.1",
     "files": files,
     "stages": stages,

@@ -3,5 +3,5 @@ include "root" {
 }
 
 include "envcommon" {
-  path = "${dirname(find_in_parent_folders("root.hcl"))}/common/messaging.hcl"
+  path = "${dirname(find_in_parent_folders("root.hcl"))}/_envcommon/messaging.hcl"
 }

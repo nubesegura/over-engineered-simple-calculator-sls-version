@@ -30,6 +30,10 @@ REHEARSE = "inputs.environment == dev and inputs.mode == deploy"
 DESTROY = "inputs.mode == destroy"
 FRONT = "Front checks"
 RUN = "Deploy"
+TF_FRONT = "Front checks (state-backed)"
+TF_RUN = "Plan, guard and apply"
+TF_X = "Plan or destroy (state-backed)"
+COEX = "Coexistence check"
 DM = "runs only if manual run or (vars.RUN_CI_ON_GITHUB != false and vars.DEPLOY_ON_PUSH == true) (job deploy of deploy-dev.yml / deploy-prod.yml); ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env>"
 XM = "ubuntu-latest, 120 min, environment: dev, concurrency iac-dev (shared with Deploy DEV)"
 SCAN = "Scan with the custom rules"
@@ -181,8 +185,8 @@ stages = {
         "aws-ci.yml",
         "iac",
         "AWS IaC",
-        "ubuntu-latest, Terraform 1.16.2, Terragrunt 1.1.5",
-        "Format, convention and validate checks of the Terraform modules and Terragrunt files. Nothing is planned and no cloud is reached.",
+        "ubuntu-latest, 20 min, Terraform 1.16.2, Terragrunt 1.1.5, no AWS credentials",
+        "Format, convention, validate and test checks of the Terraform modules and Terragrunt units, through scripts/ci_local.sh. Nothing is planned and no cloud is reached.",
         [
             task("Check out the code", "Gets the repository.", "Checkout Repository"),
             task(
@@ -192,28 +196,23 @@ stages = {
             ),
             task(
                 "Check Terraform format",
-                "terraform fmt -check on aws/terraform/modules.",
-                "Terraform Format",
+                "ci_local.sh terraform-fmt: terraform fmt -check -recursive on aws/terraform and terragrunt hcl fmt --check in aws/terraform/environments.",
+                "Terraform and Terragrunt Format",
             ),
             task(
-                "Check Terragrunt format",
-                "terragrunt hcl fmt --check in aws/terraform/environments.",
-                "Terragrunt HCL Format",
+                "Check tags and S3 state",
+                'root.hcl must hold team-owner, project-name, app-name, repo-name and env-type, repo-name must equal the repository name, and it must declare backend = "s3".',
+                "Validate mandatory tags and S3 remote state in root.hcl",
             ),
             task(
-                "Check mandatory tags",
-                "root.hcl must hold team-owner, project-name, app-name, repo-name and env-type, and repo-name must equal the repository name.",
-                "Validate mandatory tags in root.hcl",
+                "Validate every module and unit",
+                "ci_local.sh terraform-validate: init -backend=false and validate of each module (blocks and components) in a clean copy, then terragrunt validate of every unit with mocked dependency outputs and placeholder values; a changed committed lock file fails.",
+                "Terraform Validate (every module and unit)",
             ),
             task(
-                "Check S3 remote state",
-                'root.hcl must declare backend = "s3".',
-                "Validate S3 remote state",
-            ),
-            task(
-                "Validate every module",
-                "terraform init -backend=false and terraform validate of each aws/terraform/modules folder, in a clean copy without its lock file.",
-                "Terraform Validate (every module)",
+                "Test every module",
+                "ci_local.sh terraform-test: terraform test of each module in a clean copy, with mocked providers.",
+                "Terraform Test (every module)",
             ),
         ],
     ),
@@ -279,15 +278,15 @@ stages = {
                 "Install Dependencies",
             ),
             task(
-                "Run ruff lint and format",
-                "ruff check and ruff format --check on aws/scripts.",
-                "Ruff (lint and format)",
+                "Ruff, mypy, pytest (85%)",
+                "ci_local.sh scripts: ruff check, ruff format --check, mypy (strict) and pytest of aws/scripts; coverage under 85 percent fails the job.",
+                "Ruff, Mypy (strict) and Pytest (coverage >= 85%)",
             ),
-            task("Run mypy (strict)", "mypy on aws/scripts.", "Mypy (strict)"),
             task(
-                "Run pytest, coverage 85%",
-                "Tests of the scripts; coverage under 85 percent fails the job.",
-                "Pytest (coverage >= 85%)",
+                "Guard change label",
+                "Pull requests only: tf_guard.py label-gate reads the changed paths against the base commit; a diff that touches the guard policy or code needs the label guard-change.",
+                "Guard change label",
+                "github.event_name == pull_request",
             ),
         ],
     ),
@@ -322,11 +321,11 @@ stages = {
         "deploy",
         "Guards and build",
         DM,
-        "First part of the single deploy job. It starts only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. The guards and the offline build run before any AWS credentials exist.",
+        "First part of the single deploy job, CloudFormation path (IAC_TOOL unset or cloudformation). It starts only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. The guards and the offline build run before any AWS credentials exist; the steps of the Terraform path are skipped.",
         [
             task(
                 "Reject other IAC_TOOL values",
-                "IAC_TOOL (GitHub variable, default cloudformation) must be cloudformation; any other value stops the job. Unset it to use the default.",
+                "IAC_TOOL (GitHub variable, default cloudformation) must be cloudformation or terraform; any other value stops the job. Unset it to use the default.",
                 "Reject an unsupported IaC selector",
             ),
             task("Check out the code", "Gets the repository.", "Checkout Repository"),
@@ -348,7 +347,7 @@ stages = {
             ),
             task(
                 "Set up Python, script deps",
-                "Python 3.14 and a venv with the runtime pins of aws/scripts/requirements.txt.",
+                "Python 3.14 and a venv with the hash-locked runtime pins of aws/scripts/locks/requirements-runtime.txt.",
                 ["Setup Python", "Install script dependencies"],
             ),
             task(
@@ -394,6 +393,143 @@ stages = {
                 "Boundary, old stacks, bucket",
                 "aws/scripts/front_checks.py --bucket (read-only): the baseline permissions boundary exists, no stack of the old layout exists, and the SAM artifacts bucket named in SSM resolves in this account and us-east-2.",
                 FRONT,
+            ),
+            task(
+                "Coexistence check",
+                "tf_coexistence.py check (read-only): exactly one tool owns the environment. A Terraform state with managed resources fails; in review-only the result is information only.",
+                COEX,
+            ),
+        ],
+    ),
+    "t_guard": stage(
+        "deploy.yml",
+        "deploy",
+        "Terraform: guards, build",
+        DM,
+        "First part of the deploy job, Terraform path (IAC_TOOL = terraform): the CloudFormation steps are skipped. The guards, the guard gate and the offline package build run before any AWS credentials exist.",
+        [
+            task(
+                "Reject other IAC_TOOL values",
+                "IAC_TOOL must be cloudformation or terraform; any other value stops the job.",
+                "Reject an unsupported IaC selector",
+            ),
+            task("Check out the code", "Gets the repository.", "Checkout Repository"),
+            task(
+                "Check the mode",
+                "Input mode must be deploy or review-only, and review-only exists for dev only.",
+                "Validate the mode",
+            ),
+            task(
+                "Check the Cognito variables",
+                "COGNITO_USER_POOL_ID and COGNITO_APP_CLIENT_ID of the GitHub environment must be set; only the missing names are printed.",
+                "Validate Cognito configuration",
+            ),
+            task(
+                "Set up Python, script deps",
+                "Python 3.14 and a venv with the hash-locked runtime pins of aws/scripts/locks/requirements-runtime.txt.",
+                ["Setup Python", "Install script dependencies"],
+            ),
+            task(
+                "Install Terraform, Terragrunt",
+                "Composite action setup-iac: Terraform 1.16.2 and Terragrunt 1.1.5, checked against their checksums.",
+                "Setup IaC tooling",
+            ),
+            task(
+                "Check the guard gate",
+                "tf_deploy.py gate (offline): the guard digest must equal POLICY_DIGEST; prod also needs PROD_TF_GUARD_REHEARSAL to carry that digest (set by the owner from the dev rehearsal). The value is never printed.",
+                "Check the guard gate",
+            ),
+            task(
+                "Build packages and digests",
+                "build_layer.py, package_lambda.py per service, then tf_package.py build: deterministic zips of the layer and each function, with a content digest each.",
+                "Build packages (zips and content digests)",
+            ),
+        ],
+    ),
+    "t_front": stage(
+        "deploy.yml",
+        "deploy",
+        "Terraform: checks, upload",
+        DM,
+        "Second part of the deploy job, Terraform path: the composite action front-checks with the state bucket checks, the coexistence check, then the packages are uploaded.",
+        [
+            task(
+                "Check branch matches env",
+                "Only develop may run dev and only main may run prod; anything else stops the job.",
+                TF_FRONT,
+            ),
+            task(
+                "Check variables and secrets",
+                "AWS_REGION must be us-east-2, and ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL must be set; only the missing names are printed.",
+                TF_FRONT,
+            ),
+            task(
+                "Assume the role, check account",
+                "configure-aws-credentials assumes ROLE_ARN for one hour (session gha-<env>-<run id>); the masked account id must equal AWS_ACCOUNT_ID.",
+                TF_FRONT,
+            ),
+            task(
+                "Boundary, old stacks, buckets",
+                "front_checks.py --bucket, then tf_state_checks.py check-state-bucket (read-only): Region, versioning, encryption, public access block, TLS-only policy and list on the state prefix of the repository.",
+                TF_FRONT,
+            ),
+            task(
+                "Coexistence check",
+                "tf_coexistence.py check (read-only): a CloudFormation root stack of the environment fails; no Terraform state fails on a push (the first deploy is a manual run). In review-only the result is information only.",
+                COEX,
+            ),
+            task(
+                "Read the state bucket name",
+                "From SSM /addons/org/tfstate/bucket-name; masked at once and passed on as TG_STATE_BUCKET.",
+                "Read the state bucket name",
+            ),
+            task(
+                "Upload the packages",
+                "tf_package.py upload: each zip stored once under its digest key (never overwritten), and the manifest the units read.",
+                "Upload packages",
+            ),
+        ],
+    ),
+    "t_apply": stage(
+        "deploy.yml",
+        "deploy",
+        "Terraform: plan and apply",
+        DM,
+        "Last part of the deploy job, Terraform path: aws/scripts/tf_deploy.py plans, guards and applies each Terragrunt unit in dependency order, then the read-only post-deploy checks and the smoke test run.",
+        [
+            task(
+                "Plan each unit",
+                "tf_deploy.py deploy: terragrunt plan -out=<unit>.tfplan under RUNNER_TEMP (never printed or uploaded); SUPPORT_EMAIL arrives masked as TF_VAR_alert_email.",
+                TF_RUN,
+            ),
+            task(
+                "Guard each plan",
+                "tf_guard reads the rendered plan; a refused plan stops the job before its apply. Review-only plans and guards every unit and applies nothing.",
+                TF_RUN,
+            ),
+            task(
+                "Apply the saved plan",
+                "terragrunt apply of exactly the plan the guard read; the next unit starts after success. ApiBaseUrl and ApiRegionalDomainName go to the smoke test.",
+                TF_RUN,
+                DEPLOY,
+            ),
+            task(
+                "Post-deploy checks",
+                "tf_deploy.py post-deploy (read-only): refresh-only plans with no failed check block, aliases live, code hashes equal the manifest, e-mail subscription state.",
+                "Post-deploy checks",
+                DEPLOY,
+            ),
+            task(
+                "Smoke test: 401 and CORS",
+                "aws/scripts/smoke_test.py through the regional endpoint: POST without a token must answer 401, OPTIONS must carry the CORS header.",
+                "Smoke test",
+                DEPLOY,
+            ),
+            task(
+                "Rehearse the plan guard",
+                "Dev only: tf_deploy.py rehearse plans a replace of the history table and a destroy of the KMS key; the guard must refuse both, nothing is applied. It prints the passed:<digest>:<commit> evidence for PROD_TF_GUARD_REHEARSAL.",
+                "Rehearse the plan guard (tf_deploy.py rehearse --env dev)",
+                REHEARSE,
             ),
         ],
     ),
@@ -460,11 +596,11 @@ stages = {
         "destroy",
         "Guards and front checks",
         XM,
-        "First part of the destroy job: the request, the configuration and the account are checked, with the same front checks as the deployment, before any stack is read.",
+        "First part of the destroy job, CloudFormation path (IAC_TOOL unset or cloudformation): the request, the configuration and the account are checked, with the same front checks as the deployment, before any stack is read.",
         [
             task(
                 "Reject other IAC_TOOL values",
-                "IAC_TOOL (default cloudformation) must be cloudformation; any other value stops the job.",
+                "IAC_TOOL (default cloudformation) must be cloudformation or terraform; any other value stops the job.",
                 "Reject an unsupported IaC selector",
             ),
             task("Check out the code", "Gets the repository.", "Checkout Repository"),
@@ -475,7 +611,7 @@ stages = {
             ),
             task(
                 "Set up Python, script deps",
-                "Python 3.14 and a venv with the runtime pins of aws/scripts/requirements.txt.",
+                "Python 3.14 and a venv with the hash-locked runtime pins of aws/scripts/locks/requirements-runtime.txt.",
                 ["Setup Python", "Install script dependencies"],
             ),
             task(
@@ -510,8 +646,13 @@ stages = {
         "destroy",
         "Plan or destroy",
         XM,
-        "Second part of the destroy job: aws/scripts/cfn_deploy.py destroy --env dev works on the root stack stk-useast2-oecalc-sls-dev and its nested stacks.",
+        "Second part of the destroy job: the coexistence check, then aws/scripts/cfn_deploy.py destroy --env dev works on the root stack stk-useast2-oecalc-sls-dev and its nested stacks.",
         [
+            task(
+                "Coexistence check",
+                "tf_coexistence.py check --mode destroy (read-only): a Terraform state with managed resources fails, and no root stack fails with nothing to destroy.",
+                COEX,
+            ),
             task(
                 "List the stacks (plan)",
                 "Mode plan: lists the status of the root stack and of each nested stack, with no write call, and says nothing was destroyed.",
@@ -533,6 +674,93 @@ stages = {
             task(
                 "Check nothing is left",
                 "aws/scripts/post_destroy_check.py (read-only, 4 retries 60 s apart): tagged resources, untagged kinds and the root stack of the repository; known residues are labelled; exit 1 when something unexpected is left.",
+                "Verify nothing is left behind",
+                DESTROY,
+            ),
+        ],
+    ),
+    "tx_guard": stage(
+        "destroy-dev.yml",
+        "destroy",
+        "Terraform: guards, checks",
+        XM,
+        "First part of the destroy job, Terraform path (IAC_TOOL = terraform): the CloudFormation steps are skipped. The request, the tools, the configuration, the account and the state bucket are checked before any state is read.",
+        [
+            task(
+                "Reject other IAC_TOOL values",
+                "IAC_TOOL must be cloudformation or terraform; any other value stops the job.",
+                "Reject an unsupported IaC selector",
+            ),
+            task("Check out the code", "Gets the repository.", "Checkout Repository"),
+            task(
+                "Check branch and confirm",
+                "Only develop is accepted; in mode destroy the input confirm must equal the repository name.",
+                "Validate the request",
+            ),
+            task(
+                "Set up Python, script deps",
+                "Python 3.14 and a venv with the hash-locked runtime pins of aws/scripts/locks/requirements-runtime.txt.",
+                ["Setup Python", "Install script dependencies"],
+            ),
+            task(
+                "Install Terraform, Terragrunt",
+                "Composite action setup-iac: Terraform 1.16.2 and Terragrunt 1.1.5, checked against their checksums.",
+                "Setup IaC tooling",
+            ),
+            task(
+                "Check branch and variables",
+                "Front checks action: only develop may run dev; AWS_REGION must be us-east-2, and ROLE_ARN and AWS_ACCOUNT_ID must be set.",
+                TF_FRONT,
+            ),
+            task(
+                "Assume the role, check account",
+                "configure-aws-credentials assumes ROLE_ARN for one hour (session gha-destroy-dev-<run id>); the masked account id must equal AWS_ACCOUNT_ID.",
+                TF_FRONT,
+            ),
+            task(
+                "Boundary, old stacks, state",
+                "front_checks.py and tf_state_checks.py check-state-bucket (read-only): permissions boundary, no old layout, and the settings of the state bucket.",
+                TF_FRONT,
+            ),
+        ],
+    ),
+    "tx_run": stage(
+        "destroy-dev.yml",
+        "destroy",
+        "Terraform: plan or destroy",
+        XM,
+        "Second part of the destroy job, Terraform path: aws/scripts/tf_deploy.py destroy --env dev walks the units in reverse order with a saved destroy plan and the guard in destroy mode.",
+        [
+            task(
+                "Coexistence check",
+                "tf_coexistence.py check --mode destroy (read-only): a CloudFormation root stack fails, and no Terraform state fails with nothing to destroy.",
+                COEX,
+            ),
+            task(
+                "Read the state bucket name",
+                "From SSM /addons/org/tfstate/bucket-name; masked at once and passed on as TG_STATE_BUCKET.",
+                "Read the state bucket name",
+            ),
+            task(
+                "Plan and guard each unit",
+                "Per unit, in reverse order: inventory from the current state, saved plan -destroy under RUNNER_TEMP, guard in destroy mode. No secret reaches this step; mode plan stops here.",
+                TF_X,
+            ),
+            task(
+                "Apply the saved destroy plan",
+                "Mode destroy: terragrunt apply of exactly the saved destroy plan the guard read (never a fresh destroy).",
+                TF_X,
+                DESTROY,
+            ),
+            task(
+                "Tell the next step",
+                "Notice in the log and the summary: run Deploy DEV of shared-resources so Route 53 drops the weighted record, and set API_WEIGHT_SLS to 0.",
+                "Closing notice for the owner",
+                DESTROY,
+            ),
+            task(
+                "Check nothing is left",
+                "aws/scripts/post_destroy_check.py --tool terraform (read-only, 4 retries 60 s apart): exit 1 when something unexpected of the repository is left.",
                 "Verify nothing is left behind",
                 DESTROY,
             ),
@@ -723,13 +951,13 @@ files = {
         ],
     },
     "deploy.yml": {
-        "role": "The reusable deployment (one job): guards, offline build, front checks with the OIDC login, one reviewed change set of the root stack and its nested stacks (aws/scripts/cfn_deploy.py), then the smoke test and, in dev, the nested stack policy rehearsal.",
+        "role": "The reusable deployment (one job). The variable IAC_TOOL picks the path (unset = cloudformation): guards, offline build, front checks with the OIDC login and the coexistence check, then either one reviewed change set of the root stack and its nested stacks (aws/scripts/cfn_deploy.py) or plan, guard and apply per Terragrunt unit (aws/scripts/tf_deploy.py); then the smoke test and, in dev, the rehearsal of that path.",
         "triggers": [
             "called by deploy-dev.yml (dev) and deploy-prod.yml (prod) when their job condition is true"
         ],
     },
     "destroy-dev.yml": {
-        "role": "Manual teardown of the CloudFormation root stack of dev and its nested stacks: plan by default, typed confirmation to destroy. prod has no destroy workflow.",
+        "role": "Manual teardown of dev: plan by default, typed confirmation to destroy. IAC_TOOL picks the path: the CloudFormation root stack and its nested stacks, or the Terragrunt units in reverse order with a guarded saved destroy plan. prod has no destroy workflow.",
         "triggers": ["manual (inputs mode, confirm), from develop only"],
     },
     "custom-rules-scan.yml": {

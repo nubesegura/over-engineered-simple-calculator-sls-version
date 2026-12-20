@@ -1,0 +1,1567 @@
+[
+  {
+    "attributes": {
+      "providerARNs": [
+        "arn:aws:cognito-idp:us-east-2:<account-id>:userpool/<user-pool-id>"
+      ],
+      "type": "COGNITO_USER_POOLS"
+    },
+    "name": "CognitoAuth",
+    "tags": {},
+    "type": "apigateway_authorizer"
+  },
+  {
+    "attributes": {
+      "restApiId": "<api-id>",
+      "stage": "dev"
+    },
+    "name": "(none)",
+    "tags": {},
+    "type": "apigateway_base_path_mapping"
+  },
+  {
+    "attributes": {
+      "domainName": "api.over-engineered-simple-calculator.dev.nube-segura.com",
+      "endpoint_types": [
+        "REGIONAL"
+      ],
+      "regionalCertificateArn": "<certificate-arn>",
+      "securityPolicy": "TLS_1_2"
+    },
+    "name": "api.over-engineered-simple-calculator.dev.nube-segura.com",
+    "tags": {},
+    "type": "apigateway_domain"
+  },
+  {
+    "attributes": {
+      "responseParameters": {}
+    },
+    "name": "DEFAULT_4XX",
+    "tags": {},
+    "type": "apigateway_gateway_response"
+  },
+  {
+    "attributes": {
+      "apiKeyRequired": false,
+      "authorizationType": "NONE",
+      "integration": {
+        "httpMethod": "POST",
+        "responses": {
+          "200": {
+            "responseParameters": {
+              "x": "'*'"
+            }
+          }
+        },
+        "type": "MOCK",
+        "uri": "arn:aws:apigateway:us-east-2:<account-id>:path/2015-03-31/functions/arn:aws:lambda:us-east-2:<account-id>:function:fnc-useast2-oecalc-calc-add-dev:live/invocations"
+      },
+      "responses": {
+        "200": {
+          "responseParameters": {
+            "method.response.header.x": false
+          }
+        }
+      }
+    },
+    "name": "/add OPTIONS",
+    "tags": {},
+    "type": "apigateway_method"
+  },
+  {
+    "attributes": {
+      "apiKeyRequired": false,
+      "authorizationType": "COGNITO_USER_POOLS",
+      "authorizer": "CognitoAuth",
+      "integration": {
+        "httpMethod": "POST",
+        "responses": {
+          "200": {
+            "responseParameters": {
+              "x": "'*'"
+            }
+          }
+        },
+        "type": "AWS_PROXY",
+        "uri": "arn:aws:apigateway:us-east-2:<account-id>:path/2015-03-31/functions/arn:aws:lambda:us-east-2:<account-id>:function:fnc-useast2-oecalc-calc-add-dev:live/invocations"
+      },
+      "request_validator": "body-only",
+      "responses": {
+        "200": {
+          "responseParameters": {
+            "method.response.header.x": false
+          }
+        }
+      }
+    },
+    "name": "/add POST",
+    "tags": {},
+    "type": "apigateway_method"
+  },
+  {
+    "attributes": {
+      "apiKeyRequired": false,
+      "authorizationType": "COGNITO_USER_POOLS",
+      "authorizer": "CognitoAuth",
+      "integration": {
+        "httpMethod": "POST",
+        "responses": {
+          "200": {
+            "responseParameters": {
+              "x": "'*'"
+            }
+          }
+        },
+        "type": "AWS_PROXY",
+        "uri": "arn:aws:apigateway:us-east-2:<account-id>:path/2015-03-31/functions/arn:aws:lambda:us-east-2:<account-id>:function:fnc-useast2-oecalc-calc-add-dev:live/invocations"
+      },
+      "request_validator": "body-only",
+      "responses": {
+        "200": {
+          "responseParameters": {
+            "method.response.header.x": false
+          }
+        }
+      }
+    },
+    "name": "/history GET",
+    "tags": {},
+    "type": "apigateway_method"
+  },
+  {
+    "attributes": {
+      "schema": {}
+    },
+    "name": "calculationrequest",
+    "tags": {},
+    "type": "apigateway_model"
+  },
+  {
+    "attributes": {
+      "methods": []
+    },
+    "name": "/",
+    "tags": {},
+    "type": "apigateway_resource"
+  },
+  {
+    "attributes": {
+      "methods": [
+        "OPTIONS",
+        "POST"
+      ]
+    },
+    "name": "/add",
+    "tags": {},
+    "type": "apigateway_resource"
+  },
+  {
+    "attributes": {
+      "methods": [
+        "GET"
+      ]
+    },
+    "name": "/history",
+    "tags": {},
+    "type": "apigateway_resource"
+  },
+  {
+    "attributes": {
+      "disableExecuteApiEndpoint": true,
+      "endpoint_types": [
+        "REGIONAL"
+      ]
+    },
+    "name": "apig-useast2-oecalc-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "apigateway_rest_api"
+  },
+  {
+    "attributes": {
+      "accessLogSettings": {
+        "destinationArn": "arn:aws:logs:us-east-2:<account-id>:log-group:/aws/apigateway/apig-useast2-oecalc-dev/access"
+      },
+      "tracingEnabled": false
+    },
+    "name": "dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "apigateway_stage"
+  },
+  {
+    "attributes": {
+      "validateRequestBody": true
+    },
+    "name": "body-only",
+    "tags": {},
+    "type": "apigateway_validator"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-alerts-dlq-not-empty-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-api-5xx-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-add-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-add-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-div-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-div-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-mul-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-mul-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-sub-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-calc-sub-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-by-occurred-at-read-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-by-occurred-at-write-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-dlq-not-empty-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-read-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-reader-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-reader-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-write-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-writer-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "MetricName": "Errors",
+      "Period": 60,
+      "alarm_actions": [
+        "arn:aws:sns:us-east-2:<account-id>:sns-useast2-oecalc-internal-errors-dev"
+      ],
+      "dimensions": [
+        {
+          "Name": "A",
+          "Value": "1"
+        },
+        {
+          "Name": "B",
+          "Value": "2"
+        }
+      ],
+      "ok_actions": []
+    },
+    "name": "alrm-useast2-oecalc-history-writer-throttles-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "attribute_definitions": [
+        {
+          "AttributeName": "id",
+          "AttributeType": "S"
+        }
+      ],
+      "billing_mode": "PAY_PER_REQUEST",
+      "contributor_insights": "DISABLED",
+      "global_secondary_indexes": [
+        {
+          "IndexName": "by-occurred-at"
+        }
+      ],
+      "key_schema": [
+        {
+          "AttributeName": "id",
+          "KeyType": "HASH"
+        }
+      ],
+      "point_in_time_recovery": "DISABLED",
+      "sse": {
+        "KMSMasterKeyArn": "arn:aws:kms:us-east-2:<account-id>:key/<key-id>",
+        "Status": "ENABLED"
+      }
+    },
+    "name": "tb-useast2-oecalc-history-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "dynamodb_table"
+  },
+  {
+    "attributes": {
+      "RetentionDays": 14,
+      "State": "ENABLED",
+      "event_pattern": null
+    },
+    "name": "evba-useast2-oecalc-dev",
+    "tags": {},
+    "type": "events_archive"
+  },
+  {
+    "attributes": {
+      "policy": {
+        "Statement": [
+          {
+            "Sid": "OnlyThisAccountPutsEvents"
+          }
+        ]
+      }
+    },
+    "name": "evb-useast2-oecalc-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "events_bus"
+  },
+  {
+    "attributes": {
+      "State": "ENABLED",
+      "event_pattern": {},
+      "targets": [
+        {
+          "Arn": "x",
+          "Id": "A"
+        },
+        {
+          "Arn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev",
+          "Id": "SqsHistoryTarget"
+        }
+      ]
+    },
+    "name": "evr-useast2-oecalc-calc-performed-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "events_rule"
+  },
+  {
+    "attributes": {
+      "State": "ENABLED",
+      "event_pattern": {},
+      "targets": [
+        {
+          "Arn": "x",
+          "Id": "A"
+        },
+        {
+          "Arn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev",
+          "Id": "SqsHistoryTarget"
+        }
+      ]
+    },
+    "name": "evr-useast2-oecalc-internal-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "events_rule"
+  },
+  {
+    "attributes": {
+      "Description": "Execution role",
+      "MaxSessionDuration": 3600,
+      "assume_role_policy": {
+        "Statement": []
+      },
+      "inline_policies": {
+        "iamp-useast2-oecalc-calc-add-dev": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "managed_policies": [],
+      "permissions_boundary": "iamp-useast2-baseline-boundary-org"
+    },
+    "name": "iamr-useast2-oecalc-calc-add-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "Description": "Execution role",
+      "MaxSessionDuration": 3600,
+      "assume_role_policy": {
+        "Statement": []
+      },
+      "inline_policies": {
+        "iamp-useast2-oecalc-calc-div-dev": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "managed_policies": [],
+      "permissions_boundary": "iamp-useast2-baseline-boundary-org"
+    },
+    "name": "iamr-useast2-oecalc-calc-div-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "Description": "Execution role",
+      "MaxSessionDuration": 3600,
+      "assume_role_policy": {
+        "Statement": []
+      },
+      "inline_policies": {
+        "iamp-useast2-oecalc-calc-mul-dev": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "managed_policies": [],
+      "permissions_boundary": "iamp-useast2-baseline-boundary-org"
+    },
+    "name": "iamr-useast2-oecalc-calc-mul-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "Description": "Execution role",
+      "MaxSessionDuration": 3600,
+      "assume_role_policy": {
+        "Statement": []
+      },
+      "inline_policies": {
+        "iamp-useast2-oecalc-calc-sub-dev": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "managed_policies": [],
+      "permissions_boundary": "iamp-useast2-baseline-boundary-org"
+    },
+    "name": "iamr-useast2-oecalc-calc-sub-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "Description": "Execution role",
+      "MaxSessionDuration": 3600,
+      "assume_role_policy": {
+        "Statement": []
+      },
+      "inline_policies": {
+        "iamp-useast2-oecalc-history-reader-dev": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "managed_policies": [],
+      "permissions_boundary": "iamp-useast2-baseline-boundary-org"
+    },
+    "name": "iamr-useast2-oecalc-history-reader-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "Description": "Execution role",
+      "MaxSessionDuration": 3600,
+      "assume_role_policy": {
+        "Statement": []
+      },
+      "inline_policies": {
+        "iamp-useast2-oecalc-history-writer-dev": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "managed_policies": [],
+      "permissions_boundary": "iamp-useast2-baseline-boundary-org"
+    },
+    "name": "iamr-useast2-oecalc-history-writer-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "target_key": "<key-id>"
+    },
+    "name": "alias/kms-useast2-oecalc-dev",
+    "tags": {},
+    "type": "kms_alias"
+  },
+  {
+    "attributes": {
+      "Enabled": true,
+      "KeyState": "Enabled",
+      "policy": {
+        "Statement": [
+          {
+            "Principal": {
+              "AWS": "arn:aws:iam::<account-id>:root"
+            }
+          }
+        ]
+      },
+      "rotation_enabled": true
+    },
+    "name": "alias/kms-useast2-oecalc-dev",
+    "tags": {},
+    "type": "kms_key"
+  },
+  {
+    "attributes": {
+      "Handler": "handler.handler",
+      "MemorySize": 256,
+      "Runtime": "python3.14",
+      "alias_live": {
+        "Name": "live"
+      },
+      "alias_policy": {
+        "Statement": [
+          {
+            "Sid": "invoke"
+          }
+        ]
+      },
+      "environment": {
+        "COGNITO_APP_CLIENT_ID": "<cognito-client-id>",
+        "ENVIRONMENT": "dev"
+      },
+      "event_source_mappings": [
+        {
+          "BatchSize": 10,
+          "EventSourceArn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev"
+        }
+      ],
+      "layers": [
+        "lyr-useast2-oecalc-base-dev"
+      ],
+      "role": "iamr-useast2-oecalc-calc-add-dev"
+    },
+    "name": "fnc-useast2-oecalc-calc-add-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "Handler": "handler.handler",
+      "MemorySize": 256,
+      "Runtime": "python3.14",
+      "alias_live": {
+        "Name": "live"
+      },
+      "alias_policy": {
+        "Statement": [
+          {
+            "Sid": "invoke"
+          }
+        ]
+      },
+      "environment": {
+        "COGNITO_APP_CLIENT_ID": "<cognito-client-id>",
+        "ENVIRONMENT": "dev"
+      },
+      "event_source_mappings": [
+        {
+          "BatchSize": 10,
+          "EventSourceArn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev"
+        }
+      ],
+      "layers": [
+        "lyr-useast2-oecalc-base-dev"
+      ],
+      "role": "iamr-useast2-oecalc-calc-div-dev"
+    },
+    "name": "fnc-useast2-oecalc-calc-div-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "Handler": "handler.handler",
+      "MemorySize": 256,
+      "Runtime": "python3.14",
+      "alias_live": {
+        "Name": "live"
+      },
+      "alias_policy": {
+        "Statement": [
+          {
+            "Sid": "invoke"
+          }
+        ]
+      },
+      "environment": {
+        "COGNITO_APP_CLIENT_ID": "<cognito-client-id>",
+        "ENVIRONMENT": "dev"
+      },
+      "event_source_mappings": [
+        {
+          "BatchSize": 10,
+          "EventSourceArn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev"
+        }
+      ],
+      "layers": [
+        "lyr-useast2-oecalc-base-dev"
+      ],
+      "role": "iamr-useast2-oecalc-calc-mul-dev"
+    },
+    "name": "fnc-useast2-oecalc-calc-mul-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "Handler": "handler.handler",
+      "MemorySize": 256,
+      "Runtime": "python3.14",
+      "alias_live": {
+        "Name": "live"
+      },
+      "alias_policy": {
+        "Statement": [
+          {
+            "Sid": "invoke"
+          }
+        ]
+      },
+      "environment": {
+        "COGNITO_APP_CLIENT_ID": "<cognito-client-id>",
+        "ENVIRONMENT": "dev"
+      },
+      "event_source_mappings": [
+        {
+          "BatchSize": 10,
+          "EventSourceArn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev"
+        }
+      ],
+      "layers": [
+        "lyr-useast2-oecalc-base-dev"
+      ],
+      "role": "iamr-useast2-oecalc-calc-sub-dev"
+    },
+    "name": "fnc-useast2-oecalc-calc-sub-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "Handler": "handler.handler",
+      "MemorySize": 256,
+      "Runtime": "python3.14",
+      "alias_live": {
+        "Name": "live"
+      },
+      "alias_policy": {
+        "Statement": [
+          {
+            "Sid": "invoke"
+          }
+        ]
+      },
+      "environment": {
+        "COGNITO_APP_CLIENT_ID": "<cognito-client-id>",
+        "ENVIRONMENT": "dev"
+      },
+      "event_source_mappings": [
+        {
+          "BatchSize": 10,
+          "EventSourceArn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev"
+        }
+      ],
+      "layers": [
+        "lyr-useast2-oecalc-base-dev"
+      ],
+      "role": "iamr-useast2-oecalc-history-reader-dev"
+    },
+    "name": "fnc-useast2-oecalc-history-reader-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "Handler": "handler.handler",
+      "MemorySize": 256,
+      "Runtime": "python3.14",
+      "alias_live": {
+        "Name": "live"
+      },
+      "alias_policy": {
+        "Statement": [
+          {
+            "Sid": "invoke"
+          }
+        ]
+      },
+      "environment": {
+        "COGNITO_APP_CLIENT_ID": "<cognito-client-id>",
+        "ENVIRONMENT": "dev"
+      },
+      "event_source_mappings": [
+        {
+          "BatchSize": 10,
+          "EventSourceArn": "arn:aws:sqs:us-east-2:<account-id>:sqs-useast2-oecalc-history-dev"
+        }
+      ],
+      "layers": [
+        "lyr-useast2-oecalc-base-dev"
+      ],
+      "role": "iamr-useast2-oecalc-history-writer-dev"
+    },
+    "name": "fnc-useast2-oecalc-history-writer-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "CompatibleRuntimes": [
+        "python3.14"
+      ],
+      "Description": "Pinned common dependencies",
+      "version_count": 2
+    },
+    "name": "lyr-useast2-oecalc-base-dev",
+    "tags": {},
+    "type": "lambda_layer"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/apigateway/apig-useast2-oecalc-dev/access",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/lambda/fnc-useast2-oecalc-calc-add-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/lambda/fnc-useast2-oecalc-calc-div-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/lambda/fnc-useast2-oecalc-calc-mul-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/lambda/fnc-useast2-oecalc-calc-sub-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/lambda/fnc-useast2-oecalc-history-reader-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "/aws/lambda/fnc-useast2-oecalc-history-writer-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "kms_encrypted": false,
+      "retentionInDays": 14
+    },
+    "name": "API-Gateway-Execution-Logs_<api-id>/dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "logs_log_group"
+  },
+  {
+    "attributes": {
+      "KmsMasterKeyId": "<key-id>",
+      "policy": {},
+      "subscriptions": [
+        {
+          "protocol": "email",
+          "state": "pending"
+        }
+      ]
+    },
+    "name": "sns-useast2-oecalc-internal-errors-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "sns_topic"
+  },
+  {
+    "attributes": {
+      "RedrivePolicy": {
+        "maxReceiveCount": 3
+      },
+      "VisibilityTimeout": "60"
+    },
+    "name": "sqs-useast2-oecalc-alerts-dlq-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "sqs_queue"
+  },
+  {
+    "attributes": {
+      "RedrivePolicy": {
+        "maxReceiveCount": 3
+      },
+      "VisibilityTimeout": "60"
+    },
+    "name": "sqs-useast2-oecalc-history-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "sqs_queue"
+  },
+  {
+    "attributes": {
+      "RedrivePolicy": {
+        "maxReceiveCount": 3
+      },
+      "VisibilityTimeout": "60"
+    },
+    "name": "sqs-useast2-oecalc-history-dlq-dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "sqs_queue"
+  },
+  {
+    "attributes": {
+      "Description": "d",
+      "Tier": "Standard",
+      "Type": "String"
+    },
+    "name": "/oecalc/dev/api-backends/sls/dns-name",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "ssm_parameter"
+  },
+  {
+    "attributes": {
+      "Description": "d",
+      "Tier": "Standard",
+      "Type": "String"
+    },
+    "name": "/oecalc/dev/api-backends/sls/hosted-zone-id",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "over-engineered-simple-calculator-sls-version",
+      "team-owner": "nube-segura"
+    },
+    "type": "ssm_parameter"
+  },
+  {
+    "attributes": {
+      "count_by_kind": {
+        "kms:key": 1,
+        "lambda:function": 1,
+        "sqs": 2
+      }
+    },
+    "name": "over-engineered-simple-calculator-sls-version",
+    "tags": {},
+    "type": "tagged_resources"
+  }
+]

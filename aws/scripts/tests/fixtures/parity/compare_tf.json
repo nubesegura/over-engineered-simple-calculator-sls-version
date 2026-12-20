@@ -1,0 +1,144 @@
+[
+  {
+    "attributes": {
+      "tracingEnabled": false
+    },
+    "name": "dev",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "apigateway_stage"
+  },
+  {
+    "attributes": {
+      "Period": 60,
+      "Statistic": "Sum",
+      "Threshold": 5
+    },
+    "name": "alrm-calc-5xx",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "cloudwatch_alarm"
+  },
+  {
+    "attributes": {
+      "State": "ENABLED",
+      "targets": [
+        {
+          "Arn": "arn:aws:sqs:us-east-2:<account-id>:sqs-history",
+          "Id": "SqsHistoryTarget"
+        }
+      ]
+    },
+    "name": "evr-calc-performed",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "events_rule"
+  },
+  {
+    "attributes": {
+      "inline_policies": {
+        "p": {
+          "Statement": [
+            {
+              "Sid": "WriteOwnLogs"
+            }
+          ]
+        }
+      },
+      "permissions_boundary": "boundary"
+    },
+    "name": "iamr-calc-add",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "iam_role"
+  },
+  {
+    "attributes": {
+      "Timeout": 10,
+      "alias_policy": {
+        "Statement": [
+          {
+            "Principal": {
+              "Service": "apigateway.amazonaws.com"
+            },
+            "Sid": "tf-perm"
+          }
+        ]
+      }
+    },
+    "name": "fnc-calc-add",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "extra": "y",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "lambda_function"
+  },
+  {
+    "attributes": {
+      "Description": "d",
+      "version_count": 1
+    },
+    "name": "lyr-base",
+    "tags": {},
+    "type": "lambda_layer"
+  },
+  {
+    "attributes": {
+      "subscriptions": [
+        {
+          "protocol": "email",
+          "state": "confirmed"
+        }
+      ]
+    },
+    "name": "sns-errors",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "sns_topic"
+  },
+  {
+    "attributes": {
+      "RedrivePolicy": {
+        "maxReceiveCount": 3
+      }
+    },
+    "name": "sqs-add",
+    "tags": {
+      "app-name": "calc-api",
+      "env-type": "dev",
+      "project-name": "over-engineered-calculator",
+      "repo-name": "repo",
+      "team-owner": "nube-segura"
+    },
+    "type": "sqs_queue"
+  }
+]
