@@ -236,6 +236,10 @@ class TestTerraformPath:
         job = load("deploy.yml")["jobs"]["deploy"]
         assert job["environment"] == "${{ inputs.environment }}"
 
+    def test_mocks_are_allowed_only_for_review_only(self) -> None:
+        step = steps("deploy.yml", "deploy")[step_index(steps("deploy.yml", "deploy"), "Plan, guard and apply")]
+        assert step["env"]["TG_ALLOW_MOCKS"] == "${{ inputs.mode == 'review-only' && 'true' || '' }}"
+
     def test_the_support_email_reaches_one_step_only_and_masked_first(self) -> None:
         job_steps = steps("deploy.yml", "deploy")
         holders = [s for s in job_steps if "secrets.SUPPORT_EMAIL" in str(s.get("env", ""))]

@@ -115,6 +115,15 @@ def test_error_line_is_redacted(tmp_path: Path) -> None:
     assert not any(t in lines[-1] for t in ("@", "123456789012", "arn:aws")) and "denied" in lines[-1]
 
 
+def test_terragrunt_error_falls_back_to_the_cause_line(tmp_path: Path) -> None:
+    err = (
+        "12:00:01.123 ERROR  error occurred:\n\n"
+        '* resolving dependency "security" outputs: /work/x/dev/security detected no outputs\n'
+    )
+    code, lines = run(Fake(stderr=err), tmp_path)
+    assert code == 1 and "detected no outputs" in lines[-1] and "/work" not in lines[-1]
+
+
 def test_state_lock_error_maps_to_baseline_message(tmp_path: Path) -> None:
     code, lines = run(Fake(stderr="Error: Error acquiring the state lock: AccessDenied"), tmp_path)
     assert code == 1 and "owner action: account baseline" in lines[-1]
