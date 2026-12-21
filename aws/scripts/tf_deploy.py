@@ -117,7 +117,8 @@ _ERROR_PREFIX = re.compile(r"^\W*Error:\s*")
 _TG_ERROR_LOG = re.compile(r"\bERROR\b")
 _TG_CAUSE = re.compile(r"^\s*\*\s*(.+)")
 _ABSOLUTE_PATH = re.compile(r"(?:/[\w.\-]+){2,}")
-OUTPUT_KEYS = ("ApiBaseUrl", "ApiRegionalDomainName")
+# Terraform output name -> name the workflow step output and the smoke test use (same as the CloudFormation path)
+OUTPUT_KEYS = {"api_base_url": "ApiBaseUrl", "api_regional_domain_name": "ApiRegionalDomainName"}
 FIRST_RUN_LINE = "state write and lock: proven by the deploy role"
 REHEARSAL_VARIABLE = "PROD_TF_GUARD_REHEARSAL"
 _REHEARSAL_VALUE = re.compile(r"passed:([0-9a-f]{16}):[0-9a-f]{12}")
@@ -307,10 +308,10 @@ def _first_run(changes: Sequence[tf_guard.Change]) -> bool:
 
 
 def _api_outputs(raw: str) -> dict[str, str]:
-    """Keep only `ApiBaseUrl` and `ApiRegionalDomainName`; nothing else of the outputs survives."""
+    """Keep only `api_base_url` and `api_regional_domain_name`, renamed for the workflow; nothing else survives."""
     try:
         document = json.loads(raw)
-        kept = {key: str(document[key]["value"]) for key in OUTPUT_KEYS}
+        kept = {name: str(document[key]["value"]) for key, name in OUTPUT_KEYS.items()}
     except (ValueError, KeyError, TypeError) as exc:
         raise ScriptError("the API outputs cannot be read") from exc
     return kept
