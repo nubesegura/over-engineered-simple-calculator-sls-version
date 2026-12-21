@@ -44,7 +44,7 @@ manual runs export these variables (there is no `secrets.yml` fallback any more)
 `aws/scripts/tests/terraform/test_tf_envvalues.py` checks the names and types of `env.hcl`, the `get_env` calls, and
 that no e-mail literal or placeholder account number is in the tracked files.
 
-`apply` and `plan` of `functions` and `api` need the artifact manifest `.build/terraform/artifacts-<env>.json` from
+`apply` and `plan` of `functions` and `api` need the artifact manifest `aws/.build/terraform/artifacts-<env>.json` from
 `aws/scripts/tf_package.py`: no manifest, a manifest of another environment or one without exactly the seven expected
 packages fails by design. `TG_DESTROY=true` (placeholder packages) is accepted only by `plan -destroy` and `apply <saved plan file>`;
 a bare `destroy`, an `apply` without a plan file and a plan that is not a destroy plan are refused.

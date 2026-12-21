@@ -3,7 +3,7 @@
 `build` (offline) zips `.build/layers/base` and each `.build/lambdas/<svc>` with a writer whose output
 depends only on the file contents, paths and executable bits, and computes a content digest per package.
 `upload` (after credentials) stores each zip once under a key named by that digest and records, in
-`.build/terraform/artifacts-<env>.json`, the SHA-256 that S3 holds for the stored object: that value, not
+`aws/.build/terraform/artifacts-<env>.json`, the SHA-256 that S3 holds for the stored object: that value, not
 a local hash, is what Terraform uses as `source_code_hash`. The manifest is never printed.
 
 Usage:
