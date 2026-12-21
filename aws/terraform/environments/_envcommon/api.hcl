@@ -6,7 +6,7 @@ locals {
   env      = local.env_vars.locals.env
   context  = local.naming.locals.context
 
-  mock_commands = get_env("TG_ALLOW_MOCKS", "false") == "true" ? ["validate", "plan"] : ["validate"]
+  mock_commands = get_env("TG_ALLOW_MOCKS", "false") == "true" ? ["validate", "plan", "show"] : ["validate"]
   mock_account  = format("%012d", 0)
   mock_region   = local.env_vars.locals.aws_region
 }
