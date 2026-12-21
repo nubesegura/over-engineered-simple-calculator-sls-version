@@ -25,9 +25,9 @@ BAD = {
     ]
 }
 OUTPUTS = {
-    "ApiBaseUrl": {"value": "https://api.example.test"},
-    "ApiRegionalDomainName": {"value": "d.example.test"},
-    "ApiId": {"value": "abc"},
+    "api_base_url": {"value": "https://api.example.test"},
+    "api_regional_domain_name": {"value": "d.example.test"},
+    "api_id": {"value": "abc"},
     "Bucket": {"value": "secret-bucket-name"},
 }
 
