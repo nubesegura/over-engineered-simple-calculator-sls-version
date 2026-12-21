@@ -38,7 +38,7 @@ locals {
     artifacts = {
       for n in local.names : n => { bucket = "placeholder-artifacts", key = "placeholder/${n}.zip", object_sha256 = local.placeholder_hash }
     }
-  }) : file("${get_repo_root()}/.build/terraform/artifacts-${local.env}.json"))
+  }) : file("${get_repo_root()}/aws/.build/terraform/artifacts-${local.env}.json"))
 
   # The manifest must be the one of this environment and hold exactly the seven expected packages.
   manifest_names = keys(try(local.manifest.artifacts, {}))

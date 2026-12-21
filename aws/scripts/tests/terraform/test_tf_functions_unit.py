@@ -89,7 +89,7 @@ class Tree:
         self.log = base / "fake.log"
 
     def write_manifest(self, data: object, env: str = "dev") -> None:
-        write(self.base / f".build/terraform/artifacts-{env}.json", json.dumps(data))
+        write(self.base / f"aws/.build/terraform/artifacts-{env}.json", json.dumps(data))
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         assert TERRAGRUNT is not None
