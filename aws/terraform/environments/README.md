@@ -20,6 +20,18 @@ aws/terraform/environments/
 └── prod/                             # Same five units, prod account
 ```
 
+## Shared blocks
+
+The five components are in `aws/terraform/modules/components`. The blocks they call are not in this repository: each
+`source` points to `blocks/<name>` of the public repository `nubesegura/nubesegura-terraform-modules` at a release tag
+(`?ref=vX.Y.Z`); their code, tests and custom rules scan live there. `terraform init` downloads them from GitHub.
+
+To raise the release: change `?ref=` in the components, add the line `<tag> <commit SHA of the tag>` to
+`aws/terraform/block-pins.txt` (and remove the line of a release no longer used), run
+`bash scripts/ci_local.sh terraform` and compare a plan of each dev unit before the merge. The CI step **Block source
+pins** (`bash scripts/ci_local.sh terraform-pins`, `aws/scripts/block_pins.py`) fails on any other source and on a tag
+that no longer points to the recorded commit.
+
 ## Environment values and runtime inputs
 
 `env.hcl` holds exactly the CloudFormation parameter values in snake case (equal to

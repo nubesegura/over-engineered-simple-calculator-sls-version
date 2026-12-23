@@ -3,6 +3,7 @@
 # Usage (from anywhere, Linux): bash scripts/ci_local.sh <job>
 #   scripts              ruff, ruff format check, mypy and pytest of aws/scripts (needs requirements-dev.txt installed)
 #   terraform            every terraform-* job below, in order
+#   terraform-pins       every block source is a shared block at a release recorded in block-pins.txt (reads GitHub)
 #   terraform-fmt        terraform fmt -check and terragrunt hcl fmt --check
 #   terraform-validate   init -backend=false and validate of every module and of the 10 units (mocks)
 #   terraform-test       terraform test of every module
@@ -32,7 +33,7 @@ make_scratch() {
 }
 
 # Modules are copied without .terraform and lock files, so the working tree stays untouched and the
-# relative module sources (components -> blocks) keep working.
+# blocks are downloaded from the shared repository at the release named in each source.
 copy_modules() {
   mkdir -p "$scratch/modules"
   tar -C "$tf_root/modules" --exclude=.terraform --exclude=.terraform.lock.hcl -cf - . | tar -C "$scratch/modules" -xf -
@@ -40,7 +41,7 @@ copy_modules() {
 
 module_dirs() {
   local dir
-  for dir in "$scratch"/modules/blocks/*/ "$scratch"/modules/components/*/; do
+  for dir in "$scratch"/modules/components/*/; do
     echo "${dir%/}"
   done
 }
@@ -51,6 +52,10 @@ job_scripts() {
   ruff format --check .
   mypy .
   pytest
+}
+
+job_terraform_pins() {
+  (cd "$repo" && python3 aws/scripts/block_pins.py)
 }
 
 job_terraform_fmt() {
@@ -120,18 +125,20 @@ job_terraform_test() {
 job="${1:-}"
 case "$job" in
   scripts) job_scripts ;;
+  terraform-pins) job_terraform_pins ;;
   terraform-fmt) job_terraform_fmt ;;
   terraform-validate) job_terraform_validate ;;
   terraform-test) job_terraform_test ;;
   terraform-root) job_terraform_root ;;
   terraform)
+    job_terraform_pins
     job_terraform_fmt
     job_terraform_root
     job_terraform_validate
     job_terraform_test
     ;;
   *)
-    echo "Usage: bash scripts/ci_local.sh scripts|terraform|terraform-fmt|terraform-validate|terraform-test|terraform-root" >&2
+    echo "Usage: bash scripts/ci_local.sh scripts|terraform|terraform-pins|terraform-fmt|terraform-validate|terraform-test|terraform-root" >&2
     exit 2
     ;;
 esac

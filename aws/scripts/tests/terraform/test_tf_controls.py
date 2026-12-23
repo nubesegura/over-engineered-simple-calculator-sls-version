@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from block_pins import BLOCK as BLOCK_SOURCE
+
 Check = Callable[[Path], list[str]]
 
 MANDATORY_TAGS = ("team-owner", "project-name", "app-name", "repo-name", "env-type")
@@ -313,7 +315,8 @@ def constant_violations(root: Path) -> list[str]:
     """Modules hold no workload constant (name, account, region, domain, pool id) and no environment literal."""
     problems = []
     for path in module_files(root):
-        for line in _code_lines(read(path)):
+        for code in _code_lines(read(path)):
+            line = BLOCK_SOURCE.sub("", code)  # the pinned block URL is not a workload domain
             for label, pattern in SLS_CONSTANT_PATTERNS.items():
                 for match in pattern.finditer(line):
                     if label == "domain" and any(match.group(0).endswith(ok) for ok in DOMAIN_ALLOWED):
@@ -341,19 +344,8 @@ def strict_test_violations(root: Path) -> list[str]:
 
 LOCK_NAME = ".terraform.lock.hcl"
 CACHE_PARTS = {".terraform", ".terragrunt-cache"}
-EXPECTED_BLOCKS = frozenset(
-    {
-        "kms-key",
-        "event-bus",
-        "sns-topic",
-        "sqs-queue",
-        "eventbridge-rule",
-        "dynamodb-table",
-        "lambda-layer",
-        "lambda-function",
-        "rest-api",
-    }
-)
+# The blocks live in the shared repository (see block_pins.py): none is kept here.
+EXPECTED_BLOCKS: frozenset[str] = frozenset()
 EXPECTED_COMPONENTS = frozenset({"security", "messaging", "data", "functions", "api"})
 EXPECTED_UNITS = frozenset(
     {"platform/security", "platform/messaging", "platform/data", "services/functions", "edge/api"}

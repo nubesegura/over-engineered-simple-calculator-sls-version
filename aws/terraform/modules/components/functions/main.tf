@@ -27,7 +27,7 @@ locals {
 }
 
 module "layer" {
-  source = "../../blocks/lambda-layer"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/lambda-layer?ref=v0.4.0"
 
   context     = var.context
   region_code = var.region_code
@@ -41,7 +41,7 @@ module "layer" {
 }
 
 module "function" {
-  source   = "../../blocks/lambda-function"
+  source   = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/lambda-function?ref=v0.4.0"
   for_each = var.functions
 
   context     = var.context

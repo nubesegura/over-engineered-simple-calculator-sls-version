@@ -1,5 +1,5 @@
 module "kms_key" {
-  source = "../../blocks/kms-key"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/kms-key?ref=v0.4.0"
 
   context     = var.context
   region_code = var.region_code

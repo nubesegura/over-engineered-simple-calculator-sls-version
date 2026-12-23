@@ -14,6 +14,8 @@ select = ["E", "F", "W", "I", "N", "B", "S", "UP", "SIM"]
     "E501",  # long usage, docstring and report lines of the script
 ]
 "tests/templates/test_controls.py" = ["S603", "S607"]  # reads the git remote with a fixed argument list
+# The block pin test runs git with fixed argument lists.
+"tests/test_block_pins.py" = ["S603", "S607"]
 "tests/**" = [
     "S101",  # pytest uses plain asserts
     "S105",  # fake tokens in fixtures
@@ -23,6 +25,7 @@ select = ["E", "F", "W", "I", "N", "B", "S", "UP", "SIM"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "block_pins",
     "iac_common",
     "cfn_build",
     "cfn_params",
