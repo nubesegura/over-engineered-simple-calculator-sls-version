@@ -1,7 +1,7 @@
 # Over-Engineered Simple Calculator (Serverless Version)
 
 ## Introduction
-A basic calculator built as an event-driven, serverless microservice architecture. The deployable backend runs on AWS and is provisioned as infrastructure as code with **AWS CloudFormation** (AWS SAM for the packaging): one root stack per environment with four nested stacks. The **Terraform** modules orchestrated by **Terragrunt** stay in the repository and are validated offline only; nothing deploys them. The repository has one root per cloud: `aws/` and `azure/`.
+A basic calculator built as an event-driven, serverless microservice architecture. The deployable backend runs on AWS and is provisioned as infrastructure as code with **AWS CloudFormation** (AWS SAM for the packaging): one root stack per environment with four nested stacks. The same backend is also written in **Terraform**, orchestrated by **Terragrunt**; the `IAC_TOOL` variable of each GitHub environment selects the tool, and CloudFormation is used when it is unset. The repository has one root per cloud: `aws/` and `azure/`.
 
 It is a demonstration project for industry best practices: if you can do it with a calculator, you can do it with any other project.
 
@@ -11,6 +11,7 @@ It is a demonstration project for industry best practices: if you can do it with
 - [Infrastructure Architecture Diagram](docs/architecture-infrastructure.md) (Physical & Cloud Topology)
 - [Security Architecture Diagram](docs/architecture-security.md) (Trust Boundaries, IAM & Encryption)
 - [Functional description](docs/functional.md) and [technical description](docs/technical.md)
+- [IaC resource mapping](docs/iac-resource-mapping.md) (Terraform and CloudFormation)
 - Decisions: [docs/adr/](docs/adr/)
 
 ## Architecture
@@ -32,12 +33,12 @@ Why "over-engineered"? Because computing `1 + 1` uses:
 - [Python 3.14](https://www.python.org/downloads/) (the scripts in `aws/scripts` build the dependency layer and the function packages, and run the deployment).
 - AWS SAM CLI and the script dependencies, installed from the hash-locked files in `aws/scripts/locks` (`requirements-sam.txt`, `requirements-runtime.txt`).
 - AWS credentials for the target account (only for a manual deployment).
-- Optional, only to validate the Terraform tree offline: [Terraform](https://developer.hashicorp.com/terraform/install) 1.16 and [Terragrunt](https://terragrunt.gruntwork.io/) 1.1 (the versions pinned in `.github/workflows`).
+- Optional, to validate the Terraform tree offline (the workflows install their own copies for the Terraform path): [Terraform](https://developer.hashicorp.com/terraform/install) 1.16 and [Terragrunt](https://terragrunt.gruntwork.io/) 1.1 (the versions pinned in `.github/workflows`).
 
 ## Deployment
 
 ### With GitHub Actions (recommended)
-The workflows follow gitflow: a push to `develop` deploys `dev` and to `main` deploys `prod`. A push deploys only when the repository variable `DEPLOY_ON_PUSH` is `true` (otherwise a push runs nothing); a manual run of the workflow always runs CI and then deploys. Deploy DEV can also be started in the mode `review-only`: it builds the change set, checks it and deletes it without executing anything. Prod is refused until the `prod` environment variable `PROD_NESTED_POLICY_REHEARSAL` is `passed` (see [docs/technical.md](docs/technical.md)). Each GitHub environment needs:
+The workflows follow gitflow: a push to `develop` deploys `dev` and to `main` deploys `prod`. A push deploys only when the repository variable `DEPLOY_ON_PUSH` is `true` (otherwise a push runs nothing); a manual run of the workflow always runs CI and then deploys. Deploy DEV can also be started in the mode `review-only`: with CloudFormation it builds the change set, checks it and deletes it; with Terraform it plans and guards every unit; neither applies anything. Prod is refused until the `prod` environment holds the rehearsal evidence of the selected tool: `PROD_NESTED_POLICY_REHEARSAL` set to `passed` for CloudFormation, `PROD_TF_GUARD_REHEARSAL` for Terraform (see [docs/technical.md](docs/technical.md)). Only one tool can own an environment: a run stops when the other tool already has resources there, and the first deployment with a tool is a manual run. Each GitHub environment needs:
 
 | Name | Type | Purpose |
 |------|------|---------|
@@ -47,9 +48,9 @@ The workflows follow gitflow: a push to `develop` deploys `dev` and to `main` de
 | `AWS_REGION` | Variable | Region of the environment; the stacks and scripts are fixed to `us-east-2` and the deploy rejects any other value |
 | `AWS_ACCOUNT_ID` | Secret | Account the role must belong to |
 | `SUPPORT_EMAIL` | Secret | Recipient of the alarms and internal error alerts |
-| `IAC_TOOL` | Variable (optional) | Defaults to `cloudformation`, the only deploy tool; any other value stops the workflow before any AWS call |
+| `IAC_TOOL` | Variable (optional) | `cloudformation` (default when unset) or `terraform`, for `dev` and `prod`; any other value stops the deploy and destroy workflows before any AWS call |
 
-Repository-level variables: `DEPLOY_ON_PUSH` (`true` to deploy on push) `RUN_CI_ON_GITHUB` (`false` skips the CI jobs started by pushes and pull requests; see [docs/technical.md](docs/technical.md)) and `SKIP_SNYK` (`false` turns on the Snyk job of the security scan; unset skips it). `PROD_NESTED_POLICY_REHEARSAL` is a variable of the `prod` environment only. The DNS records of the API host name belong to the shared-resources repository, so no hosted zone value is needed here.
+Repository-level variables: `DEPLOY_ON_PUSH` (`true` to deploy on push) `RUN_CI_ON_GITHUB` (`false` skips the CI jobs started by pushes and pull requests; see [docs/technical.md](docs/technical.md)) and `SKIP_SNYK` (`false` turns on the Snyk job of the security scan; unset skips it). `PROD_NESTED_POLICY_REHEARSAL` and `PROD_TF_GUARD_REHEARSAL` are variables of the `prod` environment only. The DNS records of the API host name belong to the shared-resources repository, so no hosted zone value is needed here.
 
 The user pool is not created in this repository. Both Cognito values come from the **webpage repository** deployment: copy them from the summary of that deployment into the same GitHub environment (`dev` or `prod`) here. There is no region variable: the pool must live in the same region and account as this API.
 
@@ -64,7 +65,7 @@ The ecs project uses the same two variable names (`COGNITO_USER_POOL_ID`, `COGNI
 
 ### By hand
 
-#### CloudFormation (the deploy path)
+#### CloudFormation (the default)
 With credentials for the environment's account (session of one hour at most), from the repository root:
 ```bash
 export COGNITO_USER_POOL_ID="<user pool id>" COGNITO_APP_CLIENT_ID="<app client id>" SUPPORT_EMAIL="<alert address>"
@@ -91,8 +92,8 @@ Dev recovers a failed first create (`ROLLBACK_COMPLETE`) by deleting and creatin
 
 The `ApiBaseUrl` output of the root stack is the custom domain without a path: `https://api.over-engineered-simple-calculator.dev.nube-segura.com` in dev and `https://api.over-engineered-simple-calculator.nube-segura.com` in prod. The API answers under `/api/v1` and `/api/sls/v1` on that host; the smoke test checks the custom domain with an unauthenticated request (it must answer 401) and a preflight request (it must carry the CORS header). The certificate and host name records of the custom domain are owned by the shared-resources repository: deploy it first (see [docs/technical.md](docs/technical.md)).
 
-#### Terraform (offline validation only)
-The Terraform and Terragrunt tree under `aws/terraform/` is not a deploy path. CI runs `terraform fmt`, `terragrunt hcl fmt`, the tag and state checks and `terraform validate` on every module, without credentials.
+#### Terraform
+With `IAC_TOOL` set to `terraform`, the workflows deploy and destroy through `aws/scripts/tf_deploy.py`: one saved plan per Terragrunt unit, read by a guard and then applied. CI runs `terraform fmt`, `terragrunt hcl fmt`, the tag and state checks and `terraform validate` on every module, without credentials.
 
 ## Using the API
 
@@ -153,7 +154,8 @@ The manual workflow **Destroy DEV** (`.github/workflows/destroy-dev.yml`) tears 
 
 1. Run it from the `develop` branch (Actions, Destroy DEV, Run workflow). The default mode is **plan**: it lists what would be destroyed and touches nothing.
 2. Read the summary of the run. To destroy, run it again with mode **destroy** and type the name of this repository in `confirm`.
-3. It uses the `dev` GitHub environment and the dev AWS account only; the account is verified before anything runs. There is no destroy workflow for `prod`. After a destroy it checks that nothing of the repository is left; the retained versions of the dependency layer and the KMS key pending deletion (7 days) are listed as expected leftovers.
+3. It destroys with the tool named in `IAC_TOOL`: the CloudFormation root stack with its nested stacks, or, per Terragrunt unit in reverse order, a saved destroy plan that is guarded and then applied. It stops when that tool owns nothing in `dev` or the other tool does.
+4. It uses the `dev` GitHub environment and the dev AWS account only; the account is verified before anything runs. There is no destroy workflow for `prod`. After a destroy it checks that nothing of the repository is left; the retained versions of the dependency layer and the KMS key pending deletion (7 days) are listed as expected leftovers.
 
 Teardown order across the repositories: the backends (`ecs`, `sls`) first, then the web page (`webpage`), then `shared-resources` (certificate and DNS of the API). The package objects in the artifacts bucket and the GitHub variables and secrets are not removed.
 

@@ -14,11 +14,11 @@
 | `aws/cloudformation/samconfig.toml` | SAM CLI build, validate and package settings per environment (there is no deploy section) |
 | `aws/scripts/` | Deploy tooling: `cfn_build.py`, `cfn_params.py`, `cfn_package.py`, `cfn_guard.py`, `cfn_deploy.py`, `front_checks.py`, `smoke_test.py`, `post_destroy_check.py`, `iac_common.py`, `guard_allowlist.json`, `package_lambda.py`, `build_layer.py`; tests in `aws/scripts/tests/` |
 | `aws/scripts/locks/` | Hash-locked installs: `*.in` (top-level pins) and the generated `requirements-runtime.txt`, `requirements-sam.txt`, `requirements-cfn.txt`, `requirements-checkov.txt` |
-| `aws/terraform/` | Terraform components and Terragrunt hierarchy (the blocks come from `nubesegura-terraform-modules` at a release recorded in `block-pins.txt`, checked by `aws/scripts/block_pins.py`); validated offline only, not deployed (see [ADR 0005](adr/0005-cloudformation-only-root-and-nested-stacks.md)) |
+| `aws/terraform/` | Terraform components and Terragrunt hierarchy (the blocks come from `nubesegura-terraform-modules` at a release recorded in `block-pins.txt`, checked by `aws/scripts/block_pins.py`); deployed by the workflows when `IAC_TOOL` is `terraform` (see [ADR 0005](adr/0005-cloudformation-only-root-and-nested-stacks.md) and the [resource mapping](iac-resource-mapping.md)) |
 | `azure/src/calculator_core/` | Isolated Python code for Azure services (zero cross-cloud imports) |
 | `azure/terraform/environments/` | Terragrunt hierarchy for Azure (Blob storage backend, CAF conventions) |
 | `.github/workflows/` | `ci.yml`, `aws-ci.yml`, `azure-ci.yml`, `security-scan.yml`, `custom-rules-scan.yml`, `deploy.yml` (reusable), `deploy-dev.yml`, `deploy-prod.yml`, `destroy-dev.yml` (manual) |
-| `.github/actions/` | `front-checks` (branch, configuration, OIDC, account and read-only checks shared by deploy and destroy), `setup-iac` (Terraform and Terragrunt for the offline validation) |
+| `.github/actions/` | `front-checks` (branch, configuration, OIDC, account and read-only checks shared by deploy and destroy), `setup-iac` (Terraform and Terragrunt for the offline validation and the Terraform path) |
 | `.github/dependabot.yml` | One weekly pull request (Monday) that groups the updates of the Python manifests, the GitHub Actions and the Terraform sources |
 | `scripts/` | Builders of the diagrams and animations under `docs/`, with their tests |
 
@@ -37,11 +37,12 @@
 | `SUPPORT_EMAIL` | GitHub environment secret; environment variable for a manual run | Alert address |
 | `ROLE_ARN`, `AWS_ACCOUNT_ID` | GitHub environment secrets | Deployment role and expected account (the deploy fails when the assumed role belongs to another account) |
 | `AWS_REGION` | GitHub environment variable | Region of the role session; must be `us-east-2` |
-| `IAC_TOOL` | GitHub environment variable (optional) | Defaults to `cloudformation`; any other value stops the deploy and destroy workflows in their first step |
+| `IAC_TOOL` | GitHub environment variable (optional) | `cloudformation` (default when unset) or `terraform`, for `dev` and `prod`; any other value stops the deploy and destroy workflows in their first step |
 | `DEPLOY_ON_PUSH` | Repository variable | `true` makes a push to `develop` or `main` deploy; a manual run always deploys |
 | `RUN_CI_ON_GITHUB` | Repository variable (temporary) | `false` skips the CI jobs started by pushes and pull requests |
 | `SKIP_SNYK` | Repository variable (optional) | `false` turns on the Snyk Open Source job of the security scan; unset or any other value skips it |
-| `PROD_NESTED_POLICY_REHEARSAL` | `prod` environment variable | `passed` after the dev rehearsal of the nested stack policies; prod refuses to run otherwise |
+| `PROD_NESTED_POLICY_REHEARSAL` | `prod` environment variable | `passed` after the dev rehearsal of the nested stack policies; prod refuses to run CloudFormation otherwise |
+| `PROD_TF_GUARD_REHEARSAL` | `prod` environment variable | `passed:<digest>:<commit>`, printed by the dev rehearsal of the plan guard; prod refuses to run Terraform otherwise |
 
 Run-time values that are not static (`SUPPORT_EMAIL`, the two Cognito values and, in prod, the regional web ACL ARN read from SSM) are masked in the logs before use and never printed. The static values and the stack tags are in `aws/cloudformation/parameters/<env>-us-east-2.json`.
 
@@ -74,11 +75,13 @@ Pull requests to `develop` or `main` run `ci.yml`, which holds the repository ch
 | `security-scan.yml` | Pull requests and pushes to `develop` and `main`, weekly, and by hand | Five jobs: template drift, `pip-audit`, Snyk Open Source, gitleaks and Dependabot coverage. Snyk is opt-in: it runs after `pip-audit` passes and only when the repository variable `SKIP_SNYK` is `false` (unset means skip); it only warns when `SNYK_TOKEN` is not set |
 | `custom-rules-scan.yml` | Pull requests and pushes to `develop` and `main` | Scans `aws/` with the organization's custom Checkov controls of the target environment (`develop` is dev, `main` is prod), using the rules repository at a pinned commit. Pull requests from Dependabot or from forks are skipped because they receive no secrets |
 | `deploy-dev.yml`, `deploy-prod.yml` | Push to `develop` or `main`, or by hand | Run `ci.yml`, then `deploy.yml` for the environment. On a push both jobs run only when the repository variable `DEPLOY_ON_PUSH` is `true`; a manual run always runs CI first and deploys only if it passes |
-| `destroy-dev.yml` | By hand, from `develop` | Plans or destroys the dev environment: lists or deletes the root stack and its nested stacks, then checks for leftovers (see the README) |
+| `destroy-dev.yml` | By hand, from `develop` | Plans or destroys the dev environment with the tool named in `IAC_TOOL`: the root stack and its nested stacks, or the Terragrunt units in reverse order; after a destroy it checks for leftovers (see the README) |
 
 `deploy.yml` (reusable; input `environment`, and `mode` `deploy` or, for dev only, `review-only`), in this order:
 
-1. Rejects an `IAC_TOOL` other than `cloudformation` and a mode that does not exist, before any credential.
+The numbered steps are those of the CloudFormation path (the default).
+
+1. Rejects an `IAC_TOOL` other than `cloudformation` or `terraform` and a mode that does not exist, before any credential.
 2. Prod only: refuses to run unless `PROD_NESTED_POLICY_REHEARSAL` is `passed` (see "Operation notes").
 3. Checks that the two Cognito variables are set.
 4. Installs the script dependencies and SAM CLI from the hash-locked files (`--require-hashes`), then runs `cfn_build.py` (function packages, layer, built templates), all before any AWS credential exists.
@@ -86,6 +89,10 @@ Pull requests to `develop` or `main` run `ci.yml`, which holds the repository ch
 6. `cfn_deploy.py deploy`: certificate parameter check, parameters and tags, `sam build` and `sam package`, one root change set with the nested change sets, guard, integrity check of the nested templates (each nested template CloudFormation holds equals the packaged one), execution of the root change set, post-deploy steps. Mode `review-only` deletes the change set after these two checks.
 7. Smoke test (`smoke_test.py`, through the custom domain with `--connect-to` the regional endpoint): an unauthenticated `POST` must answer exactly 401 (403 and TLS errors fail with their meaning) and an `OPTIONS` without token must answer 2xx with the CORS header; 10 tries, 15 seconds apart, to cover first-deployment delays.
 8. Dev only: `cfn_deploy.py check-nested-policy --env dev`, the rehearsal of the prod nested stack policies.
+
+Before the deployment, `tf_coexistence.py` (both paths) stops the run when the other tool owns the environment, or on a push when the selected tool does not own it yet.
+
+With `IAC_TOOL` set to `terraform`, the steps after the Cognito check are: block pin check, guard gate (`tf_deploy.py gate`; prod needs `PROD_TF_GUARD_REHEARSAL`), package build, front checks including the state bucket, coexistence check, package upload, then `tf_deploy.py deploy` (per unit: saved plan, guard, apply; `review-only` applies nothing), post-deploy checks, the same smoke test and, in dev, `tf_deploy.py rehearse`.
 
 Both deploy workflows share the concurrency group of the environment (`iac-<env>`, never cancelled), and so does `destroy-dev.yml`.
 
