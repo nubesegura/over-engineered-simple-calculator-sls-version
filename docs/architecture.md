@@ -72,7 +72,7 @@ The root outputs are `ApiBaseUrl`, `ApiRegionalDomainName`, `ApiId`, `EventBusAr
 | Stack policies, termination protection | none (dev stays destroyable) | root, `DataStack`, `SecurityStack`; termination protection |
 | Alarms | 19 | 20 (adds the API 4XX alarm) |
 
-The values live in `aws/cloudformation/parameters/dev-us-east-2.json` and `prod-us-east-2.json`; the templates are identical for both environments, and the stack rules `ProdInvariants` and `DevInvariants` in `root.yaml` reject a parameter set that breaks the table above. The Terraform tree under `aws/terraform/` is validated offline and does not deploy this backend. For Azure, configuration resides under `azure/terraform/environments/`.
+The values live in `aws/cloudformation/parameters/dev-us-east-2.json` and `prod-us-east-2.json`; the templates are identical for both environments, and the stack rules `ProdInvariants` and `DevInvariants` in `root.yaml` reject a parameter set that breaks the table above. The Terraform tree under `aws/terraform/` deploys the same backend when `IAC_TOOL` is `terraform` (unset means CloudFormation); this page describes the CloudFormation templates, and the [resource mapping](iac-resource-mapping.md) links both. For Azure, configuration resides under `azure/terraform/environments/`.
 
 ## Resource inventory
 

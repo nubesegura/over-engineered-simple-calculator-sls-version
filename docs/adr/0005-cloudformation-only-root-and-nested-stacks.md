@@ -2,6 +2,8 @@
 
 Status: Accepted (supersedes [ADR 0004](0004-dual-iac-terraform-and-cloudformation.md))
 
+Update 2026-12-23: the deploy and destroy workflows accept `IAC_TOOL` = `terraform` again (deploy: `dev` and `prod`; destroy: `dev`), and CloudFormation remains the default when it is unset. The statements below about Terraform not being deployed record the decision as taken and no longer describe the workflows.
+
 ## Context
 
 [ADR 0004](0004-dual-iac-terraform-and-cloudformation.md) kept two deployable implementations of the AWS backend, selected per environment by `IAC_TOOL`. The CloudFormation path was a single SAM template, deployed with `sam deploy`, with no review step between the change and its execution, no protection of the data resources in prod and no checks beyond `sam validate`. The sibling web page repository deploys with a root stack and nested stacks through a reviewed change set. Maintaining two deployable paths doubled the review effort.
