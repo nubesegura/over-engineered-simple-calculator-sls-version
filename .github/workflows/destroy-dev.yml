@@ -91,6 +91,11 @@ jobs:
           terraform-version: "1.16.2"
           terragrunt-version: "1.1.5"
 
+      # Before any credential and before Terraform downloads the blocks: a moved tag or a loose source stops the job.
+      - name: Block source pins
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: bash scripts/ci_local.sh terraform-pins
+
       # Branch, configuration (names only), OIDC (one hour), account check and the read-only front checks
       # (permissions boundary and old layout; shared with the deploy workflow).
       - name: Front checks

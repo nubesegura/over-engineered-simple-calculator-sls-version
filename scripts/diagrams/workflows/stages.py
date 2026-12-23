@@ -205,13 +205,18 @@ stages = {
                 "Validate mandatory tags and S3 remote state in root.hcl",
             ),
             task(
+                "Check block source pins",
+                "ci_local.sh terraform-pins (block_pins.py): every module source is a shared block at a release tag whose commit matches block-pins.txt, or a local component.",
+                "Block source pins",
+            ),
+            task(
                 "Validate every module and unit",
-                "ci_local.sh terraform-validate: init -backend=false and validate of each module (blocks and components) in a clean copy, then terragrunt validate of every unit with mocked dependency outputs and placeholder values; a changed committed lock file fails.",
+                "ci_local.sh terraform-validate: init -backend=false and validate of each component in a clean copy, then terragrunt validate of every unit with mocked dependency outputs and placeholder values; a changed committed lock file fails.",
                 "Terraform Validate (every module and unit)",
             ),
             task(
                 "Test every module",
-                "ci_local.sh terraform-test: terraform test of each module in a clean copy, with mocked providers.",
+                "ci_local.sh terraform-test: terraform test of each component in a clean copy, with mocked providers.",
                 "Terraform Test (every module)",
             ),
         ],
@@ -433,6 +438,11 @@ stages = {
                 "Install Terraform, Terragrunt",
                 "Composite action setup-iac: Terraform 1.16.2 and Terragrunt 1.1.5, checked against their checksums.",
                 "Setup IaC tooling",
+            ),
+            task(
+                "Check block source pins",
+                "ci_local.sh terraform-pins, before any credential: every block source is at a release tag whose commit matches block-pins.txt.",
+                "Block source pins",
             ),
             task(
                 "Check the guard gate",
@@ -706,6 +716,11 @@ stages = {
                 "Install Terraform, Terragrunt",
                 "Composite action setup-iac: Terraform 1.16.2 and Terragrunt 1.1.5, checked against their checksums.",
                 "Setup IaC tooling",
+            ),
+            task(
+                "Check block source pins",
+                "ci_local.sh terraform-pins, before any credential: every block source is at a release tag whose commit matches block-pins.txt.",
+                "Block source pins",
             ),
             task(
                 "Check branch and variables",

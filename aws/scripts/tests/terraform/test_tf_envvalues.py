@@ -83,7 +83,6 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 EMAIL_EXCLUDED = frozenset(
     {
         "aws/terraform/modules/components/messaging/tests/messaging.tftest.hcl",
-        "aws/terraform/modules/blocks/sns-topic/tests/sns_topic.tftest.hcl",
         "aws/scripts/cfn_params.py",
         "aws/scripts/tests/test_cfn_deploy.py",
         "aws/scripts/tests/test_cfn_params.py",

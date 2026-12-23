@@ -55,7 +55,6 @@ updates:
   # Provider constraints of the AWS Terraform modules (the Azure root has no modules).
   - package-ecosystem: terraform
     directories:
-      - /aws/terraform/modules/blocks/*
       - /aws/terraform/modules/components/*
     patterns:
       - '*'

@@ -1,5 +1,5 @@
 module "table" {
-  source = "../../blocks/dynamodb-table"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/dynamodb-table?ref=v0.4.0"
 
   context     = var.context
   region_code = var.region_code

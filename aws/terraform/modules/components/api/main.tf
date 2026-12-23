@@ -1,5 +1,5 @@
 module "rest_api" {
-  source = "../../blocks/rest-api"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/rest-api?ref=v0.4.0"
 
   context     = var.context
   region_code = var.region_code

@@ -236,6 +236,13 @@ class TestTerraformPath:
         job = load("deploy.yml")["jobs"]["deploy"]
         assert job["environment"] == "${{ inputs.environment }}"
 
+    @pytest.mark.parametrize(("name", "job"), [("deploy.yml", "deploy"), ("destroy-dev.yml", "destroy")])
+    def test_block_pins_are_checked_before_the_credentials(self, name: str, job: str) -> None:
+        job_steps = steps(name, job)
+        index = step_index(job_steps, "ci_local.sh terraform-pins")
+        assert job_steps[index]["if"] == "${{ env.IAC_TOOL == 'terraform' }}"
+        assert index < step_index(job_steps, "Front checks (state-backed)")
+
     def test_mocks_are_allowed_only_for_review_only(self) -> None:
         step = steps("deploy.yml", "deploy")[step_index(steps("deploy.yml", "deploy"), "Plan, guard and apply")]
         assert step["env"]["TG_ALLOW_MOCKS"] == "${{ inputs.mode == 'review-only' && 'true' || '' }}"

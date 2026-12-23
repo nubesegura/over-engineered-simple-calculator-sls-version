@@ -86,6 +86,11 @@ jobs:
           REPO_NAME: ${{ github.event.repository.name }}
         run: bash scripts/ci_local.sh terraform-root
 
+      # Every block source is the shared repository at a release tag whose commit equals the one recorded in
+      # aws/terraform/block-pins.txt (a moved tag fails). Runs before terraform init downloads the blocks.
+      - name: Block source pins
+        run: bash scripts/ci_local.sh terraform-pins
+
       - name: Terraform Validate (every module and unit)
         run: bash scripts/ci_local.sh terraform-validate
 
