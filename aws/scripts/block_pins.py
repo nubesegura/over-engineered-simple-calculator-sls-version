@@ -28,7 +28,7 @@ ANY_SOURCE = re.compile(
 EVENT_FIELD = re.compile(r'source\s*=\s*(?:"[^"\n]*"|string|\[\s*"[^"\n]*"\s*\])\s*,\s*detail[_-]type\s*=')
 SOURCE_LINE = re.compile(r'\s*source\s*=\s*"([^"]*)"\s*(?:(?:#|//).*)?')
 BLOCK = re.compile(
-    r"git::https://github\.com/nubesegura/nubesegura-terraform-modules\.git//blocks/[a-z0-9-]+"
+    r"git::https://github\.com/nubesegura/nubesegura-terraform-modules\.git//blocks/(?:(?:aws|gcp)/)?[a-z0-9-]+"
     r"\?ref=(v\d+\.\d+\.\d+)"
 )
 LOCAL_UNIT = re.compile(r"\$\{get_repo_root\(\)\}/aws/terraform//modules/components/[a-z0-9-]+")

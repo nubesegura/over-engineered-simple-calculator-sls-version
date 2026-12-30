@@ -29,15 +29,15 @@ own: every resource comes from a block.
 
 | Block (`blocks/`) | Tag | Module names (component) | CloudFormation resources it replaces |
 |---|---|---|---|
-| `kms-key` | `v0.4.0` | `kms_key` (security) | `AWS::KMS::Key`, `AWS::KMS::Alias` |
-| `event-bus` | `v0.4.0` | `event_bus` (messaging) | `AWS::Events::EventBus`, `AWS::Events::EventBusPolicy`, `AWS::Events::Archive` |
-| `sns-topic` | `v0.4.0` | `errors_topic` (messaging) | `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy` |
-| `sqs-queue` | `v0.4.0` | `alerts_dlq`, `history_dlq`, `history_queue` (messaging) | `AWS::SQS::Queue`, `AWS::SQS::QueuePolicy`, DLQ `AWS::CloudWatch::Alarm` |
-| `eventbridge-rule` | `v0.4.0` | `internal_errors_rule`, `calculation_rule` (messaging) | `AWS::Events::Rule` |
-| `dynamodb-table` | `v0.4.0` | `table` (data) | `AWS::DynamoDB::Table`, throttle `AWS::CloudWatch::Alarm` |
-| `lambda-layer` | `v0.4.0` | `layer` (functions) | `AWS::Serverless::LayerVersion` |
-| `lambda-function` | `v0.4.0` | `function` (functions, `for_each`) | `AWS::Serverless::Function`, `AWS::IAM::Role`, `AWS::Logs::LogGroup`, function alarms |
-| `rest-api` | `v0.4.0` | `rest_api` (api) | `AWS::Serverless::Api`, domain, mapping, web ACL association, SSM parameters, API log groups and alarms |
+| `kms-key` | `v1.0.0` | `kms_key` (security) | `AWS::KMS::Key`, `AWS::KMS::Alias` |
+| `event-bus` | `v1.0.0` | `event_bus` (messaging) | `AWS::Events::EventBus`, `AWS::Events::EventBusPolicy`, `AWS::Events::Archive` |
+| `sns-topic` | `v1.0.0` | `errors_topic` (messaging) | `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy` |
+| `sqs-queue` | `v1.0.0` | `alerts_dlq`, `history_dlq`, `history_queue` (messaging) | `AWS::SQS::Queue`, `AWS::SQS::QueuePolicy`, DLQ `AWS::CloudWatch::Alarm` |
+| `eventbridge-rule` | `v1.0.0` | `internal_errors_rule`, `calculation_rule` (messaging) | `AWS::Events::Rule` |
+| `dynamodb-table` | `v1.0.0` | `table` (data) | `AWS::DynamoDB::Table`, throttle `AWS::CloudWatch::Alarm` |
+| `lambda-layer` | `v1.0.0` | `layer` (functions) | `AWS::Serverless::LayerVersion` |
+| `lambda-function` | `v1.0.0` | `function` (functions, `for_each`) | `AWS::Serverless::Function`, `AWS::IAM::Role`, `AWS::Logs::LogGroup`, function alarms |
+| `rest-api` | `v1.0.0` | `rest_api` (api) | `AWS::Serverless::Api`, domain, mapping, web ACL association, SSM parameters, API log groups and alarms |
 
 ## Resource types
 
